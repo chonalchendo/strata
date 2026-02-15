@@ -11,6 +11,7 @@ from .core import (
     Schema,
     SourceTable,
 )
+from .infra.backends.databricks import DatabricksSourceConfig
 from .infra.backends.local import LocalSourceConfig
 from .project import connect
 from .sources import BatchSource, RealTimeSource, StreamSource
@@ -32,6 +33,7 @@ __all__ = [
     "RealTimeSource",
     # configs
     "LocalSourceConfig",
+    "DatabricksSourceConfig",
     # project
     "connect",
 ]

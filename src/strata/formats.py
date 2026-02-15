@@ -29,7 +29,7 @@ class BaseFormat(
     @abc.abstractmethod
     def read(
         self,
-        path: Path,
+        path: Path | str,
         version: int | None = None,
         timestamp: str | None = None,
         storage_options: dict[str, str] | None = None,
@@ -51,7 +51,7 @@ class BaseFormat(
     @abc.abstractmethod
     def write(
         self,
-        path: Path,
+        path: Path | str,
         data: pa.Table,
         mode: str = "append",
         merge_keys: list[str] | None = None,
@@ -71,7 +71,7 @@ class BaseFormat(
 
     def delete_range(
         self,
-        path: Path,
+        path: Path | str,
         partition_col: str,
         start: str,
         end: str,
@@ -108,7 +108,7 @@ class DeltaFormat(BaseFormat):
     @override
     def read(
         self,
-        path: Path,
+        path: Path | str,
         version: int | None = None,
         timestamp: str | None = None,
         storage_options: dict[str, str] | None = None,
@@ -126,7 +126,7 @@ class DeltaFormat(BaseFormat):
     @override
     def write(
         self,
-        path: Path,
+        path: Path | str,
         data: pa.Table,
         mode: str = "append",
         merge_keys: list[str] | None = None,
@@ -182,7 +182,7 @@ class DeltaFormat(BaseFormat):
     @override
     def delete_range(
         self,
-        path: Path,
+        path: Path | str,
         partition_col: str,
         start: str,
         end: str,
@@ -218,7 +218,7 @@ class ParquetFormat(BaseFormat):
     @override
     def read(
         self,
-        path: Path,
+        path: Path | str,
         version: int | None = None,
         timestamp: str | None = None,
         storage_options: dict[str, str] | None = None,
@@ -229,7 +229,7 @@ class ParquetFormat(BaseFormat):
     @override
     def write(
         self,
-        path: Path,
+        path: Path | str,
         data: pa.Table,
         mode: str = "append",
         merge_keys: list[str] | None = None,
@@ -251,7 +251,7 @@ class ParquetFormat(BaseFormat):
             )
             raise NotImplementedError(msg)
 
-        path.parent.mkdir(parents=True, exist_ok=True)
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(
             data,
             str(path),

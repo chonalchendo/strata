@@ -116,7 +116,7 @@ class TestTablePath:
             catalog="features",
         )
         result = backend._table_path("user_features")
-        expected = tmp_path / "data" / "features" / "user_features"
+        expected = str(tmp_path / "data" / "features" / "user_features")
         assert result == expected
 
 

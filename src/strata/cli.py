@@ -2296,7 +2296,7 @@ def _resolve_delta_table_path(
             fix="This command requires a DuckDB backend with Delta format.",
         )
 
-    table_path = backend._table_path(table_name)
+    table_path = Path(backend._table_path(table_name))
 
     if not table_path.exists():
         raise errors.StrataError(

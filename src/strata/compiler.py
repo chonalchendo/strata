@@ -64,6 +64,8 @@ class IbisCompiler:
         table: core.FeatureTable,
         source_schema: dict[str, str] | None = None,
         date_range: tuple[object, object] | None = None,
+        *,
+        dialect: str = "duckdb",
     ) -> CompiledQuery:
         """Compile a FeatureTable into a CompiledQuery.
 
@@ -95,7 +97,7 @@ class IbisCompiler:
             source_tables = [table.source_name]
 
         return CompiledQuery(
-            sql=ibis.to_sql(expr, dialect="duckdb"),
+            sql=ibis.to_sql(expr, dialect=dialect),
             ibis_expr=expr,
             table_name=table.name,
             source_tables=source_tables,
