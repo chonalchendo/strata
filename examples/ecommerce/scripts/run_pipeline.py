@@ -1,0 +1,71 @@
+"""End-to-end pipeline for the e-commerce recommendations example.
+
+Steps:
+    1. Generate synthetic data
+    2. Sync definitions to registry (strata up)
+    3. Build feature tables (strata build)
+    4. Run quality checks (strata quality)
+    5. Publish online features (strata publish)
+    6. Read training features via SDK
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+EXAMPLE_DIR = Path(__file__).parent.parent
+
+
+def _run(cmd: list[str]) -> None:
+    """Run a subprocess command, printing output and failing on error."""
+    print(f"\n>>> {' '.join(cmd)}")
+    result = subprocess.run(cmd, cwd=EXAMPLE_DIR, capture_output=False)
+    if result.returncode != 0:
+        print(f"Command failed with exit code {result.returncode}")
+        sys.exit(1)
+
+
+def main() -> None:
+    print("=" * 60)
+    print("E-commerce Recommendations Pipeline")
+    print("=" * 60)
+
+    # 1. Generate data
+    print("\n[1/6] Generating synthetic data...")
+    _run([sys.executable, "data/generate_data.py"])
+
+    # 2. Sync definitions
+    print("\n[2/6] Syncing definitions to registry...")
+    _run(["strata", "up", "--yes"])
+
+    # 3. Build feature tables
+    print("\n[3/6] Building feature tables...")
+    _run(["strata", "build"])
+
+    # 4. Quality checks
+    print("\n[4/6] Running quality checks...")
+    _run(["strata", "quality", "user_features"])
+
+    # 5. Publish online features
+    print("\n[5/6] Publishing to online store...")
+    _run(["strata", "publish"])
+
+    # 6. SDK access
+    print("\n[6/6] Reading features via SDK...")
+    import strata as st
+
+    project = st.connect(config_path=EXAMPLE_DIR / "strata.yaml")
+    ds = project.get_dataset("recommendations")
+    features = ds.read_features(start="2025-01-01", end="2026-12-31")
+    print(f"  Training features: {features.num_rows} rows, {features.num_columns} cols")
+    print(f"  Columns: {features.column_names[:5]}...")
+
+    print("\n" + "=" * 60)
+    print("Pipeline complete!")
+    print("=" * 60)
+
+
+if __name__ == "__main__":
+    main()
