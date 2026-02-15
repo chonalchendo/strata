@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import io
 import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from rich.console import Console
 
-import strata.cli as cli_mod
 import strata.core as core
 import strata.sources as sources
 from strata.cli import app
@@ -23,37 +20,6 @@ def run_cli(args: list[str]) -> None:
     except SystemExit as e:
         if e.code != 0:
             raise
-
-
-@pytest.fixture
-def project_dir(tmp_path):
-    """Create a minimal project directory with strata.yaml."""
-    config = tmp_path / "strata.yaml"
-    config.write_text(
-        """
-name: test-project
-default_env: dev
-environments:
-  dev:
-    registry:
-      kind: sqlite
-      path: .strata/registry.db
-    backend:
-      kind: duckdb
-      path: .strata/data
-      catalog: features
-"""
-    )
-    return tmp_path
-
-
-@pytest.fixture
-def capture_console(monkeypatch):
-    """Replace cli_mod.console with a StringIO-backed Console for capture."""
-    buf = io.StringIO()
-    test_console = Console(file=buf, force_terminal=False, width=200)
-    monkeypatch.setattr(cli_mod, "console", test_console)
-    return buf
 
 
 # ---------------------------------------------------------------------------

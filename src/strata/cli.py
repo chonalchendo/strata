@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     import strata.build as build_mod
     import strata.dag as dag_mod
     import strata.freshness as freshness_mod
+    import strata.lineage as lineage_mod
     import strata.quality as quality_mod
 
     from rich.tree import Tree
@@ -1355,15 +1356,7 @@ def _build_dep_tree(
     *,
     reverse: bool = False,
 ) -> None:
-    """Recursively build a dependency tree for Rich Tree display.
-
-    Args:
-        dag: The DAG to traverse.
-        table_name: Current table node.
-        tree: Rich Tree node to add children to.
-        visited: Set of already-visited table names (cycle protection).
-        reverse: If True, follow downstream edges; otherwise upstream.
-    """
+    """Recursively build a dependency tree for Rich Tree display."""
 
     nodes = dag.nodes
     node = nodes.get(table_name)
@@ -1381,9 +1374,7 @@ def _build_dep_tree(
 
         dep_node = nodes.get(dep_name)
         label = f"[cyan]{dep_name}[/cyan]"
-        if dep_node and not reverse:
-            label += f" [dim]({dep_node.table.entity.name})[/dim]"
-        elif dep_node and reverse:
+        if dep_node:
             label += f" [dim]({dep_node.table.entity.name})[/dim]"
 
         subtree = tree.add(label)
@@ -2247,66 +2238,54 @@ def lineage(
         raise SystemExit(1)
 
 
-def _render_lineage_rich(result: object) -> None:
+def _render_lineage_rich(result: "lineage_mod.FeatureLineage") -> None:
     """Render lineage as Rich-formatted arrow chain."""
-    import strata.lineage as lineage_mod
-
-    lineage_result: lineage_mod.FeatureLineage = result  # type: ignore[assignment]
-
     console.print(
-        f"[bold]Lineage: {lineage_result.table_name}.{lineage_result.feature_name}[/bold]"
+        f"[bold]Lineage: {result.table_name}.{result.feature_name}[/bold]"
     )
     console.print()
 
-    # Display chain as arrow flow
-    for i, node in enumerate(lineage_result.chain):
+    for i, node in enumerate(result.chain):
         if i == 0:
-            # Source node
             console.print(
                 f"  [cyan]{node.table}[/cyan].[cyan]{node.column}[/cyan]"
             )
+        elif node.transform:
+            console.print(
+                f"    -> [yellow]{node.transform}[/yellow] [dim][{node.table}][/dim]"
+            )
         else:
-            # Transformation node
-            if node.transform:
-                console.print(
-                    f"    -> [yellow]{node.transform}[/yellow] [dim][{node.table}][/dim]"
-                )
-            else:
-                console.print(
-                    f"    -> [cyan]{node.column}[/cyan] [dim][{node.table}][/dim]"
-                )
+            console.print(
+                f"    -> [cyan]{node.column}[/cyan] [dim][{node.table}][/dim]"
+            )
 
     console.print()
 
-    if lineage_result.entity_keys:
+    if result.entity_keys:
         console.print(
-            f"  [dim]Entity keys: {', '.join(lineage_result.entity_keys)}[/dim]"
+            f"  [dim]Entity keys: {', '.join(result.entity_keys)}[/dim]"
         )
-    if lineage_result.timestamp_field:
+    if result.timestamp_field:
         console.print(
-            f"  [dim]Timestamp: {lineage_result.timestamp_field}[/dim]"
+            f"  [dim]Timestamp: {result.timestamp_field}[/dim]"
         )
 
 
-def _render_lineage_json(result: object) -> None:
+def _render_lineage_json(result: "lineage_mod.FeatureLineage") -> None:
     """Output lineage as machine-readable JSON."""
-    import strata.lineage as lineage_mod
-
-    lineage_result: lineage_mod.FeatureLineage = result  # type: ignore[assignment]
-
     output_data = {
-        "feature": lineage_result.feature_name,
-        "table": lineage_result.table_name,
+        "feature": result.feature_name,
+        "table": result.table_name,
         "chain": [
             {
                 "column": node.column,
                 "table": node.table,
                 "transform": node.transform,
             }
-            for node in lineage_result.chain
+            for node in result.chain
         ],
-        "entity_keys": lineage_result.entity_keys,
-        "timestamp_field": lineage_result.timestamp_field,
+        "entity_keys": result.entity_keys,
+        "timestamp_field": result.timestamp_field,
     }
 
     console.print(json_lib.dumps(output_data, indent=2))
@@ -2316,20 +2295,7 @@ def _resolve_delta_table_path(
     table_name: str,
     strata_settings: settings.StrataSettings,
 ) -> Path:
-    """Resolve the filesystem path for a Delta table.
-
-    Validates the backend uses DuckDB and the table data exists on disk.
-
-    Args:
-        table_name: Logical table name to resolve.
-        strata_settings: Loaded project settings.
-
-    Returns:
-        Path to the table data directory.
-
-    Raises:
-        StrataError: If backend is not DuckDB or no data exists.
-    """
+    """Resolve filesystem path for a Delta table, validating backend and existence."""
     import strata.infra.backends.duckdb.backend as duckdb_backend
 
     env_cfg = strata_settings.active_environment
@@ -2355,17 +2321,7 @@ def _resolve_delta_table_path(
 
 
 def _parse_timestamp_filter(value: str) -> datetime:
-    """Parse a timestamp string (ISO 8601 or YYYY-MM-DD) into a datetime.
-
-    Args:
-        value: Timestamp string to parse.
-
-    Returns:
-        Parsed datetime.
-
-    Raises:
-        SystemExit: If the string cannot be parsed.
-    """
+    """Parse ISO 8601 or YYYY-MM-DD string to datetime, or exit 1."""
     for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%d"):
         try:
             return datetime.strptime(value, fmt)
@@ -2379,14 +2335,7 @@ def _parse_timestamp_filter(value: str) -> datetime:
 
 
 def _format_row_count(metrics: dict) -> str:
-    """Extract a human-readable row count string from Delta operationMetrics.
-
-    Args:
-        metrics: operationMetrics dict from Delta history entry.
-
-    Returns:
-        Formatted string like "+1,200 rows" or "~500 rows".
-    """
+    """Format Delta operationMetrics into a human-readable row count string."""
     if not metrics:
         return ""
 
@@ -2760,36 +2709,22 @@ def changes(
         raise SystemExit(1)
 
 
-def _render_changes_summary(table_name: str, cdf_table: "pa.Table") -> None:
-    """Render CDC summary: counts per version and change type."""
+def _summarize_cdf_versions(
+    cdf_table: "pa.Table",
+) -> list[dict]:
+    """Count inserts/updates/deletes per version from a CDF table."""
     import pyarrow.compute as pc
 
     if cdf_table.num_rows == 0:
-        console.print(
-            f"[bold]Changes: {table_name}[/bold]  [dim](no changes in range)[/dim]"
-        )
-        return
+        return []
 
-    # Group by _commit_version and _change_type
     versions_col = cdf_table.column("_commit_version")
     change_types_col = cdf_table.column("_change_type")
-
     unique_versions = sorted(
         pc.unique(versions_col).to_pylist(), reverse=True
     )
 
-    # Determine version range for header
-    v_min = min(unique_versions)
-    v_max = max(unique_versions)
-    range_str = (
-        f"version {v_min}" if v_min == v_max else f"versions {v_min}-{v_max}"
-    )
-
-    console.print(
-        f"[bold]Changes: {table_name}[/bold] ({range_str})"
-    )
-    console.print()
-
+    result = []
     for version in unique_versions:
         mask = pc.equal(versions_col, version)
         version_types = pc.filter(change_types_col, mask).to_pylist()
@@ -2804,62 +2739,60 @@ def _render_changes_summary(table_name: str, cdf_table: "pa.Table") -> None:
         updates = updates // 2 if updates > 0 else 0
         deletes = sum(1 for t in version_types if t == "delete")
 
-        parts = []
-        if inserts:
-            parts.append(f"+{inserts:,} inserts")
-        else:
-            parts.append("0 inserts")
-        if updates:
-            parts.append(f"~{updates:,} updates")
-        else:
-            parts.append("0 updates")
-        if deletes:
-            parts.append(f"-{deletes:,} deletes")
-        else:
-            parts.append("0 deletes")
+        result.append(
+            {
+                "version": version,
+                "inserts": inserts,
+                "updates": updates,
+                "deletes": deletes,
+            }
+        )
+    return result
 
-        console.print(f"  v{version}  {', '.join(parts)}")
+
+def _render_changes_summary(table_name: str, cdf_table: "pa.Table") -> None:
+    """Render CDC summary: counts per version and change type."""
+    versions = _summarize_cdf_versions(cdf_table)
+
+    if not versions:
+        console.print(
+            f"[bold]Changes: {table_name}[/bold]  [dim](no changes in range)[/dim]"
+        )
+        return
+
+    v_min = versions[-1]["version"]
+    v_max = versions[0]["version"]
+    range_str = (
+        f"version {v_min}" if v_min == v_max else f"versions {v_min}-{v_max}"
+    )
+
+    console.print(
+        f"[bold]Changes: {table_name}[/bold] ({range_str})"
+    )
+    console.print()
+
+    for v in versions:
+        parts = []
+        for label, key, prefix in [
+            ("inserts", "inserts", "+"),
+            ("updates", "updates", "~"),
+            ("deletes", "deletes", "-"),
+        ]:
+            count = v[key]
+            parts.append(
+                f"{prefix}{count:,} {label}" if count else f"0 {label}"
+            )
+        console.print(f"  v{v['version']}  {', '.join(parts)}")
 
 
 def _render_changes_summary_json(
     table_name: str, cdf_table: "pa.Table"
 ) -> None:
     """Output CDC summary as JSON."""
-    import pyarrow.compute as pc
-
-    versions_data = []
-
-    if cdf_table.num_rows > 0:
-        versions_col = cdf_table.column("_commit_version")
-        change_types_col = cdf_table.column("_change_type")
-
-        unique_versions = sorted(
-            pc.unique(versions_col).to_pylist(), reverse=True
-        )
-
-        for version in unique_versions:
-            mask = pc.equal(versions_col, version)
-            version_types = pc.filter(change_types_col, mask).to_pylist()
-
-            inserts = sum(1 for t in version_types if t == "insert")
-            updates = sum(
-                1
-                for t in version_types
-                if t in ("update_postimage", "update_preimage")
-            )
-            updates = updates // 2 if updates > 0 else 0
-            deletes = sum(1 for t in version_types if t == "delete")
-
-            versions_data.append(
-                {
-                    "version": version,
-                    "inserts": inserts,
-                    "updates": updates,
-                    "deletes": deletes,
-                }
-            )
-
-    output_data = {"table": table_name, "versions": versions_data}
+    output_data = {
+        "table": table_name,
+        "versions": _summarize_cdf_versions(cdf_table),
+    }
     console.print(json_lib.dumps(output_data, indent=2))
 
 
@@ -2933,19 +2866,7 @@ def _resolve_registry(
     env_or_path: str,
     strata_settings: settings.StrataSettings | None,
 ) -> infra.RegistryKind:
-    """Resolve an environment name or file path to a registry instance.
-
-    Args:
-        env_or_path: Either an environment name from strata.yaml or a path
-            to a SQLite registry database file.
-        strata_settings: Loaded project settings (may be None if no strata.yaml).
-
-    Returns:
-        Registry instance ready for initialization.
-
-    Raises:
-        StrataError: If the environment or path cannot be resolved.
-    """
+    """Resolve an environment name or file path to a registry instance."""
     import strata.infra.backends.sqlite.registry as sqlite_reg
 
     # Try environment name first
@@ -2981,20 +2902,7 @@ def _compute_registry_diff(
     from_reg: infra.RegistryKind,
     to_reg: infra.RegistryKind,
 ) -> diff.DiffResult:
-    """Compare two registries and produce a DiffResult.
-
-    Objects present in ``to_reg`` but not ``from_reg`` are CREATEs.
-    Objects in both with different hashes are UPDATEs.
-    Objects in both with same hash are UNCHANGED.
-    Objects in ``from_reg`` but not ``to_reg`` are DELETEs.
-
-    Args:
-        from_reg: Source registry ("from" side).
-        to_reg: Target registry ("to" side).
-
-    Returns:
-        DiffResult with all changes.
-    """
+    """Compare two registries and produce a DiffResult."""
     from_objects = from_reg.list_objects()
     to_objects = to_reg.list_objects()
 

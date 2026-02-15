@@ -23,28 +23,6 @@ def run_cli(args: list[str]) -> None:
             raise
 
 
-@pytest.fixture
-def project_dir(tmp_path):
-    """Create a minimal project directory with strata.yaml."""
-    config = tmp_path / "strata.yaml"
-    config.write_text(
-        """
-name: test-project
-default_env: dev
-environments:
-  dev:
-    registry:
-      kind: sqlite
-      path: .strata/registry.db
-    backend:
-      kind: duckdb
-      path: .strata/data
-      catalog: features
-"""
-    )
-    return tmp_path
-
-
 MOCK_HISTORY = [
     {
         "version": 2,

@@ -24,28 +24,6 @@ def run_cli(args: list[str]) -> None:
             raise
 
 
-@pytest.fixture
-def project_dir(tmp_path):
-    """Create a minimal project directory with strata.yaml."""
-    config = tmp_path / "strata.yaml"
-    config.write_text(
-        """
-name: test-project
-default_env: dev
-environments:
-  dev:
-    registry:
-      kind: sqlite
-      path: .strata/registry.db
-    backend:
-      kind: duckdb
-      path: .strata/data
-      catalog: features
-"""
-    )
-    return tmp_path
-
-
 def _make_feature_table():
     """Create a real FeatureTable with aggregate features for testing."""
     user_entity = core.Entity(name="user", join_keys=["user_id"])

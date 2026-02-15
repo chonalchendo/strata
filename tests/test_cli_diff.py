@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 import pytest
 
-from strata.cli import app
 import strata.cli as cli_mod
 import strata.infra.backends.sqlite.registry as sqlite_reg
 import strata.output as output_mod
 import strata.registry as reg_types
+from strata.cli import app
 
 
 def run_cli(args: list[str]) -> None:
