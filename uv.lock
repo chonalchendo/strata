@@ -6,6 +6,7 @@ members = [
     "air-quality",
     "ccfraud-features",
     "ccfraud-fraud-detection",
+    "ecommerce-recommendations",
     "strata",
 ]
 
@@ -447,6 +448,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d2/b1/fd5c37c53d45efe979f67e9bd49aaceef640147bb18f0699a19edd1874d6/duckdb-1.4.4-cp314-cp314-win_amd64.whl", hash = "sha256:59c8d76016dde854beab844935b1ec31de358d4053e792988108e995b18c08e7", size = 12762360 },
     { url = "https://files.pythonhosted.org/packages/dd/2d/13e6024e613679d8a489dd922f199ef4b1d08a456a58eadd96dc2f05171f/duckdb-1.4.4-cp314-cp314-win_arm64.whl", hash = "sha256:53cd6423136ab44383ec9955aefe7599b3fb3dd1fe006161e6396d8167e0e0d4", size = 13458633 },
 ]
+
+[[package]]
+name = "ecommerce-recommendations"
+version = "0.1.0"
+source = { editable = "examples/ecommerce" }
+dependencies = [
+    { name = "strata", extra = ["duckdb"] },
+]
+
+[package.metadata]
+requires-dist = [{ name = "strata", extras = ["duckdb"], editable = "." }]
 
 [[package]]
 name = "execnet"
