@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
 if TYPE_CHECKING:
+    import pyarrow as pa
+
     import strata.build as build_mod
     import strata.dag as dag_mod
     import strata.freshness as freshness_mod
@@ -2308,6 +2310,623 @@ def _render_lineage_json(result: object) -> None:
     }
 
     console.print(json_lib.dumps(output_data, indent=2))
+
+
+def _resolve_delta_table_path(
+    table_name: str,
+    strata_settings: settings.StrataSettings,
+) -> Path:
+    """Resolve the filesystem path for a Delta table.
+
+    Validates the backend uses DuckDB and the table data exists on disk.
+
+    Args:
+        table_name: Logical table name to resolve.
+        strata_settings: Loaded project settings.
+
+    Returns:
+        Path to the table data directory.
+
+    Raises:
+        StrataError: If backend is not DuckDB or no data exists.
+    """
+    import strata.infra.backends.duckdb.backend as duckdb_backend
+
+    env_cfg = strata_settings.active_environment
+    backend = env_cfg.backend
+
+    if not isinstance(backend, duckdb_backend.DuckDBBackend):
+        raise errors.StrataError(
+            context=f"Inspecting Delta history for '{table_name}'",
+            cause=f"Backend type '{backend.kind}' is not supported for Delta inspection",
+            fix="This command requires a DuckDB backend with Delta format.",
+        )
+
+    table_path = backend._table_path(table_name)
+
+    if not table_path.exists():
+        raise errors.StrataError(
+            context=f"Inspecting Delta history for '{table_name}'",
+            cause=f"No built data found at {table_path}",
+            fix=f"Run 'strata build {table_name}' first to materialize data.",
+        )
+
+    return table_path
+
+
+def _parse_timestamp_filter(value: str) -> datetime:
+    """Parse a timestamp string (ISO 8601 or YYYY-MM-DD) into a datetime.
+
+    Args:
+        value: Timestamp string to parse.
+
+    Returns:
+        Parsed datetime.
+
+    Raises:
+        SystemExit: If the string cannot be parsed.
+    """
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+    console.print(
+        f"[red]Error:[/red] Invalid timestamp '{value}'. "
+        "Expected ISO 8601 (e.g. 2024-03-15T14:30:00) or YYYY-MM-DD."
+    )
+    raise SystemExit(1)
+
+
+def _format_row_count(metrics: dict) -> str:
+    """Extract a human-readable row count string from Delta operationMetrics.
+
+    Args:
+        metrics: operationMetrics dict from Delta history entry.
+
+    Returns:
+        Formatted string like "+1,200 rows" or "~500 rows".
+    """
+    if not metrics:
+        return ""
+
+    # Try various metric keys Delta uses
+    for key in (
+        "numOutputRows",
+        "numTargetRowsInserted",
+        "numTargetRowsUpdated",
+    ):
+        if key in metrics:
+            try:
+                count = int(metrics[key])
+                if key == "numTargetRowsUpdated":
+                    return f"~{count:,} rows"
+                return f"+{count:,} rows"
+            except (ValueError, TypeError):
+                continue
+
+    return ""
+
+
+@app.command
+def history(
+    table: Annotated[
+        str, cyclopts.Parameter(help="Table name to show history for")
+    ],
+    detail: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name="--detail", help="Show full metadata per version"
+        ),
+    ] = False,
+    from_version: Annotated[
+        int | None,
+        cyclopts.Parameter(
+            name="--from-version", help="Start version (inclusive)"
+        ),
+    ] = None,
+    to_version: Annotated[
+        int | None,
+        cyclopts.Parameter(
+            name="--to-version", help="End version (inclusive)"
+        ),
+    ] = None,
+    since: Annotated[
+        str | None,
+        cyclopts.Parameter(
+            name="--since",
+            help="Start timestamp (ISO 8601 or YYYY-MM-DD)",
+        ),
+    ] = None,
+    until: Annotated[
+        str | None,
+        cyclopts.Parameter(
+            name="--until",
+            help="End timestamp (ISO 8601 or YYYY-MM-DD)",
+        ),
+    ] = None,
+    json_output: Annotated[
+        bool,
+        cyclopts.Parameter(name="--json", help="Output as JSON"),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name=["-v", "--verbose"], help="Enable debug logging"
+        ),
+    ] = False,
+    env_name: Annotated[
+        str | None,
+        cyclopts.Parameter(name="--env", help="Environment"),
+    ] = None,
+):
+    """Show Delta commit history for a feature table.
+
+    Displays version log with timestamps, operations, and row counts.
+    Use --detail for full metadata including file stats and parameters.
+    Filter by version range or time range.
+
+    Examples:
+        strata history user_features                   # Compact version log
+        strata history user_features --detail          # Full metadata
+        strata history user_features --from-version 2  # From version 2
+        strata history user_features --since 2024-03-14  # Since date
+        strata history user_features --json            # JSON output
+    """
+    try:
+        import deltalake as dl
+
+        _configure_verbose(verbose)
+        strata_settings = settings.load_strata_settings(env=env_name)
+        table_path = _resolve_delta_table_path(table, strata_settings)
+
+        # Check if it's actually a Delta table
+        if not dl.DeltaTable.is_deltatable(str(table_path)):
+            msg = (
+                f"Table '{table}' is not stored in Delta format. "
+                "History requires Delta format (set format: delta in strata.yaml)."
+            )
+            if json_output:
+                console.print(
+                    json_lib.dumps({"error": msg}, indent=2)
+                )
+            else:
+                console.print(f"[yellow]{msg}[/yellow]")
+            return
+
+        dt = dl.DeltaTable(str(table_path))
+        entries = dt.history()
+
+        # Filter by version range
+        if from_version is not None:
+            entries = [
+                e for e in entries if e.get("version", 0) >= from_version
+            ]
+        if to_version is not None:
+            entries = [
+                e for e in entries if e.get("version", 0) <= to_version
+            ]
+
+        # Filter by time range
+        if since is not None:
+            since_dt = _parse_timestamp_filter(since)
+            entries = [
+                e
+                for e in entries
+                if e.get("timestamp") is not None
+                and e["timestamp"] >= since_dt
+            ]
+        if until is not None:
+            until_dt = _parse_timestamp_filter(until)
+            entries = [
+                e
+                for e in entries
+                if e.get("timestamp") is not None
+                and e["timestamp"] <= until_dt
+            ]
+
+        if json_output:
+            _render_history_json(table, entries)
+        elif detail:
+            _render_history_detail(table, entries)
+        else:
+            _render_history_compact(table, entries)
+
+    except errors.StrataError as e:
+        _handle_error(e, json_mode=json_output)
+        raise SystemExit(1)
+
+
+def _render_history_compact(table_name: str, entries: list[dict]) -> None:
+    """Render compact history: one line per version."""
+    from rich.table import Table as RichTable
+
+    console.print(
+        f"[bold]History: {table_name}[/bold] ({len(entries)} versions)"
+    )
+    console.print()
+
+    if not entries:
+        console.print("[dim]No history entries found[/dim]")
+        return
+
+    rich_table = RichTable(show_header=True, header_style="bold")
+    rich_table.add_column("Version", justify="right")
+    rich_table.add_column("Timestamp")
+    rich_table.add_column("Operation")
+    rich_table.add_column("Rows")
+
+    for entry in entries:
+        version = str(entry.get("version", "?"))
+        ts = entry.get("timestamp")
+        ts_str = ts.strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+        operation = entry.get("operation", "-")
+        metrics = entry.get("operationMetrics", {}) or {}
+        rows = _format_row_count(metrics)
+
+        rich_table.add_row(f"v{version}", ts_str, operation, rows)
+
+    console.print(rich_table)
+
+
+def _render_history_detail(table_name: str, entries: list[dict]) -> None:
+    """Render detailed history: full metadata per version."""
+    console.print(
+        f"[bold]History: {table_name}[/bold] ({len(entries)} versions)"
+    )
+    console.print()
+
+    if not entries:
+        console.print("[dim]No history entries found[/dim]")
+        return
+
+    for entry in entries:
+        version = entry.get("version", "?")
+        ts = entry.get("timestamp")
+        ts_str = ts.strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+        operation = entry.get("operation", "-")
+        metrics = entry.get("operationMetrics", {}) or {}
+        params = entry.get("operationParameters", {}) or {}
+
+        console.print(f"[bold]v{version}[/bold]  {ts_str}  {operation}")
+
+        # Parameters
+        if params:
+            for k, v in params.items():
+                console.print(f"  [dim]param:[/dim] {k} = {v}")
+
+        # Metrics
+        if metrics:
+            for k, v in metrics.items():
+                console.print(f"  [dim]metric:[/dim] {k} = {v}")
+
+        console.print()
+
+
+def _render_history_json(table_name: str, entries: list[dict]) -> None:
+    """Output history as JSON."""
+    versions = []
+    for entry in entries:
+        version_data: dict = {
+            "version": entry.get("version"),
+            "timestamp": entry["timestamp"].isoformat()
+            if entry.get("timestamp")
+            else None,
+            "operation": entry.get("operation"),
+            "operationMetrics": entry.get("operationMetrics"),
+            "operationParameters": entry.get("operationParameters"),
+        }
+        versions.append(version_data)
+
+    output_data = {"table": table_name, "versions": versions}
+    console.print(json_lib.dumps(output_data, indent=2))
+
+
+@app.command
+def changes(
+    table: Annotated[
+        str, cyclopts.Parameter(help="Table name to show changes for")
+    ],
+    rows: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name="--rows", help="Show actual changed row data"
+        ),
+    ] = False,
+    limit: Annotated[
+        int,
+        cyclopts.Parameter(
+            name="--limit",
+            help="Limit number of rows shown (with --rows)",
+        ),
+    ] = 100,
+    from_version: Annotated[
+        int | None,
+        cyclopts.Parameter(
+            name="--from-version", help="Start version (inclusive)"
+        ),
+    ] = None,
+    to_version: Annotated[
+        int | None,
+        cyclopts.Parameter(
+            name="--to-version", help="End version (inclusive)"
+        ),
+    ] = None,
+    since: Annotated[
+        str | None,
+        cyclopts.Parameter(
+            name="--since", help="Start timestamp (ISO 8601)"
+        ),
+    ] = None,
+    until: Annotated[
+        str | None,
+        cyclopts.Parameter(
+            name="--until", help="End timestamp (ISO 8601)"
+        ),
+    ] = None,
+    json_output: Annotated[
+        bool,
+        cyclopts.Parameter(name="--json", help="Output as JSON"),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name=["-v", "--verbose"], help="Enable debug logging"
+        ),
+    ] = False,
+    env_name: Annotated[
+        str | None,
+        cyclopts.Parameter(name="--env", help="Environment"),
+    ] = None,
+):
+    """Show change data feed (CDC) for a feature table.
+
+    Displays insert/update/delete counts per version. Requires Delta
+    format with enable_cdf: true.
+
+    Use --rows to see actual changed data (capped by --limit).
+
+    Examples:
+        strata changes user_features                    # CDC summary
+        strata changes user_features --rows             # Show changed rows
+        strata changes user_features --rows --limit 50  # Limit output
+        strata changes user_features --from-version 2   # From version 2
+        strata changes user_features --json             # JSON output
+    """
+    try:
+        import deltalake as dl
+
+        _configure_verbose(verbose)
+        strata_settings = settings.load_strata_settings(env=env_name)
+        table_path = _resolve_delta_table_path(table, strata_settings)
+
+        # Check if it's a Delta table
+        if not dl.DeltaTable.is_deltatable(str(table_path)):
+            msg = (
+                f"Table '{table}' is not stored in Delta format. "
+                "Changes requires Delta format (set format: delta in strata.yaml)."
+            )
+            if json_output:
+                console.print(
+                    json_lib.dumps({"error": msg}, indent=2)
+                )
+            else:
+                console.print(f"[yellow]{msg}[/yellow]")
+            return
+
+        dt = dl.DeltaTable(str(table_path))
+
+        # Build CDF query kwargs from filters
+        cdf_kwargs: dict = {"allow_out_of_range": True}
+        if from_version is not None:
+            cdf_kwargs["starting_version"] = from_version
+        if to_version is not None:
+            cdf_kwargs["ending_version"] = to_version
+        if since is not None:
+            cdf_kwargs["starting_timestamp"] = since
+        if until is not None:
+            cdf_kwargs["ending_timestamp"] = until
+
+        try:
+            reader = dt.load_cdf(**cdf_kwargs)
+            cdf_table = reader.read_all()
+        except Exception as exc:
+            exc_msg = str(exc).lower()
+            if (
+                "change data feed" in exc_msg
+                or "cdf" in exc_msg
+                or "not enabled" in exc_msg
+            ):
+                raise errors.StrataError(
+                    context=f"Loading change data feed for '{table}'",
+                    cause="Change Data Feed (CDF) is not enabled for this table",
+                    fix="Enable CDF in strata.yaml: format: {kind: delta, enable_cdf: true}",
+                ) from exc
+            raise
+
+        if rows:
+            if json_output:
+                _render_changes_rows_json(table, cdf_table, limit)
+            else:
+                _render_changes_rows(table, cdf_table, limit)
+        else:
+            if json_output:
+                _render_changes_summary_json(table, cdf_table)
+            else:
+                _render_changes_summary(table, cdf_table)
+
+    except errors.StrataError as e:
+        _handle_error(e, json_mode=json_output)
+        raise SystemExit(1)
+
+
+def _render_changes_summary(table_name: str, cdf_table: "pa.Table") -> None:
+    """Render CDC summary: counts per version and change type."""
+    import pyarrow.compute as pc
+
+    if cdf_table.num_rows == 0:
+        console.print(
+            f"[bold]Changes: {table_name}[/bold]  [dim](no changes in range)[/dim]"
+        )
+        return
+
+    # Group by _commit_version and _change_type
+    versions_col = cdf_table.column("_commit_version")
+    change_types_col = cdf_table.column("_change_type")
+
+    unique_versions = sorted(
+        pc.unique(versions_col).to_pylist(), reverse=True
+    )
+
+    # Determine version range for header
+    v_min = min(unique_versions)
+    v_max = max(unique_versions)
+    range_str = (
+        f"version {v_min}" if v_min == v_max else f"versions {v_min}-{v_max}"
+    )
+
+    console.print(
+        f"[bold]Changes: {table_name}[/bold] ({range_str})"
+    )
+    console.print()
+
+    for version in unique_versions:
+        mask = pc.equal(versions_col, version)
+        version_types = pc.filter(change_types_col, mask).to_pylist()
+
+        inserts = sum(1 for t in version_types if t == "insert")
+        updates = sum(
+            1
+            for t in version_types
+            if t in ("update_postimage", "update_preimage")
+        )
+        # Count update pairs (preimage + postimage = 1 update)
+        updates = updates // 2 if updates > 0 else 0
+        deletes = sum(1 for t in version_types if t == "delete")
+
+        parts = []
+        if inserts:
+            parts.append(f"+{inserts:,} inserts")
+        else:
+            parts.append("0 inserts")
+        if updates:
+            parts.append(f"~{updates:,} updates")
+        else:
+            parts.append("0 updates")
+        if deletes:
+            parts.append(f"-{deletes:,} deletes")
+        else:
+            parts.append("0 deletes")
+
+        console.print(f"  v{version}  {', '.join(parts)}")
+
+
+def _render_changes_summary_json(
+    table_name: str, cdf_table: "pa.Table"
+) -> None:
+    """Output CDC summary as JSON."""
+    import pyarrow.compute as pc
+
+    versions_data = []
+
+    if cdf_table.num_rows > 0:
+        versions_col = cdf_table.column("_commit_version")
+        change_types_col = cdf_table.column("_change_type")
+
+        unique_versions = sorted(
+            pc.unique(versions_col).to_pylist(), reverse=True
+        )
+
+        for version in unique_versions:
+            mask = pc.equal(versions_col, version)
+            version_types = pc.filter(change_types_col, mask).to_pylist()
+
+            inserts = sum(1 for t in version_types if t == "insert")
+            updates = sum(
+                1
+                for t in version_types
+                if t in ("update_postimage", "update_preimage")
+            )
+            updates = updates // 2 if updates > 0 else 0
+            deletes = sum(1 for t in version_types if t == "delete")
+
+            versions_data.append(
+                {
+                    "version": version,
+                    "inserts": inserts,
+                    "updates": updates,
+                    "deletes": deletes,
+                }
+            )
+
+    output_data = {"table": table_name, "versions": versions_data}
+    console.print(json_lib.dumps(output_data, indent=2))
+
+
+def _render_changes_rows(
+    table_name: str, cdf_table: "pa.Table", limit: int
+) -> None:
+    """Render actual changed rows as a Rich table."""
+    from rich.table import Table as RichTable
+
+    total = cdf_table.num_rows
+    if total == 0:
+        console.print(
+            f"[bold]Changes: {table_name}[/bold]  [dim](no changes in range)[/dim]"
+        )
+        return
+
+    # Apply limit
+    display_table = cdf_table.slice(0, min(limit, total))
+
+    console.print(
+        f"[bold]Changes: {table_name}[/bold] ({total} rows, showing {display_table.num_rows})"
+    )
+    console.print()
+
+    rich_table = RichTable(show_header=True, header_style="bold")
+    for col_name in display_table.column_names:
+        rich_table.add_column(col_name)
+
+    for i in range(display_table.num_rows):
+        row_values = []
+        for col_name in display_table.column_names:
+            val = display_table.column(col_name)[i].as_py()
+            row_values.append(str(val) if val is not None else "-")
+        rich_table.add_row(*row_values)
+
+    console.print(rich_table)
+
+    if total > limit:
+        console.print(
+            f"\n[dim]Showing {limit} of {total} rows. Use --limit to show more.[/dim]"
+        )
+
+
+def _render_changes_rows_json(
+    table_name: str, cdf_table: "pa.Table", limit: int
+) -> None:
+    """Output changed rows as JSON."""
+    total = cdf_table.num_rows
+    display_table = cdf_table.slice(0, min(limit, total))
+
+    rows_data = []
+    for i in range(display_table.num_rows):
+        row: dict = {}
+        for col_name in display_table.column_names:
+            val = display_table.column(col_name)[i].as_py()
+            row[col_name] = val
+        rows_data.append(row)
+
+    output_data = {
+        "table": table_name,
+        "rows": rows_data,
+        "total": total,
+        "limit": limit,
+    }
+    console.print(
+        json_lib.dumps(output_data, indent=2, default=str)
+    )
 
 
 def _resolve_registry(
