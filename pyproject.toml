@@ -51,7 +51,7 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["examples/air-quality", "examples/ccfraud/feature-store", "examples/ccfraud/fraud-detection"]
+members = ["examples/air-quality", "examples/ccfraud/feature-store", "examples/ccfraud/fraud-detection", "examples/ecommerce"]
 
 [tool.commitizen]
 name = "cz_conventional_commits"
