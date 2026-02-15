@@ -16,6 +16,7 @@ dependencies = [
     "pydantic>=2.12.5",
     "rich>=14.3.1",
     "omegaconf>=2.3.0",
+    "polars>=1.38.1",
 ]
 
 [project.scripts]
@@ -50,7 +51,7 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["examples/air-quality", "examples/ccfraud"]
+members = ["examples/air-quality", "examples/ccfraud/feature-store", "examples/ccfraud/fraud-detection"]
 
 [tool.commitizen]
 name = "cz_conventional_commits"

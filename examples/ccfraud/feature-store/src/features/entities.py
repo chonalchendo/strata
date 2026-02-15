@@ -1,4 +1,4 @@
-"""Entity definitions for the credit card fraud detection example.
+"""Entity definitions for the credit card fraud detection feature store.
 
 Defines the linked entity hierarchy:
     merchant  -- keyed by merchant_id

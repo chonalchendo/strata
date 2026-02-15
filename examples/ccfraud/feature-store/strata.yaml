@@ -1,0 +1,40 @@
+name: ccfraud-feature-store
+default_env: dev
+
+schedules:
+  - hourly
+  - daily
+
+paths:
+  include:
+    - src/features/
+
+environments:
+  dev:
+    catalog: ccfraud_dev
+    registry:
+      kind: sqlite
+      path: .strata/dev/registry.db
+    backend:
+      kind: duckdb
+      path: .strata/dev/lakehouse
+      catalog: ccfraud_dev
+      extensions: [parquet, json]
+      format: delta
+    online_store:
+      kind: sqlite
+      path: .strata/dev/online.db
+
+  # Production environment (future):
+  # prod:
+  #   catalog: ccfraud_prod
+  #   registry:
+  #     kind: unity_catalog            # Databricks Unity Catalog
+  #     catalog: ccfraud_prod
+  #   backend:
+  #     kind: databricks               # Requires auth: PAT, host, warehouse_id
+  #     catalog: ccfraud_prod
+  #     format: delta
+  #   online_store:
+  #     kind: redis                    # Or postgres
+  #     url: redis://...

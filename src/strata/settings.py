@@ -203,6 +203,24 @@ class StrataSettings(Settings):
             )
 
 
+def _resolve_config_paths(config_dict: dict, config_dir: Path) -> None:
+    """Resolve relative paths in environment configs to absolute paths.
+
+    Paths in strata.yaml are relative to the config file's directory.
+    This enables ``st.connect(config_path=...)`` from any working directory.
+    """
+    environments = config_dict.get("environments", {})
+    for env_config in environments.values():
+        if not isinstance(env_config, dict):
+            continue
+        for section in ("backend", "registry", "online_store"):
+            section_config = env_config.get(section)
+            if isinstance(section_config, dict) and "path" in section_config:
+                p = Path(section_config["path"])
+                if not p.is_absolute():
+                    section_config["path"] = str(config_dir / p)
+
+
 def load_strata_settings(
     path: Path | str = Path("strata.yaml"),
     env: str | None = None,
@@ -220,7 +238,7 @@ def load_strata_settings(
         ConfigNotFoundError: If config file doesn't exist.
         ConfigValidationError: If config fails validation.
     """
-    path = Path(path)
+    path = Path(path).resolve()
 
     if not path.exists():
         raise errors.ConfigNotFoundError(str(path))
@@ -228,6 +246,7 @@ def load_strata_settings(
     try:
         config = oc.OmegaConf.load(path)
         config_dict = oc.OmegaConf.to_container(config, resolve=True)
+        _resolve_config_paths(config_dict, path.parent)
         settings = StrataSettings.model_validate(config_dict)
         object.__setattr__(settings, "_config_path", path)
         settings.resolve_environment(env)

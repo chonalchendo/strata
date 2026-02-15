@@ -14,6 +14,9 @@ Fraud patterns (~5% rate):
 
 Uses only Python stdlib + csv. No external dependencies.
 
+Data is written to the feature-store/data/ directory, since that's where
+feature definitions reference it from.
+
 Usage:
     python scripts/generate_data.py
 """
@@ -21,7 +24,6 @@ Usage:
 from __future__ import annotations
 
 import csv
-import math
 import random
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -30,8 +32,8 @@ from pathlib import Path
 SEED = 42
 random.seed(SEED)
 
-# Output directory
-DATA_DIR = Path(__file__).parent.parent / "data"
+# Output directory: feature-store/data/ (relative to fraud-detection/)
+DATA_DIR = Path(__file__).parent.parent.parent / "feature-store" / "data"
 
 # --- Constants ---
 
@@ -297,7 +299,7 @@ def main() -> None:
 
     # Summary
     fraud_count = sum(1 for t in transactions if t["is_fraud"])
-    print(f"\nGeneration complete:")
+    print("\nGeneration complete:")
     print(f"  Merchants:    {len(merchants)}")
     print(f"  Banks:        {len(banks)}")
     print(f"  Accounts:     {len(accounts)}")

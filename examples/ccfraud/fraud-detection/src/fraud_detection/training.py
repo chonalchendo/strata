@@ -3,8 +3,12 @@
 Loads features via read_features(), trains an XGBoost classifier,
 evaluates on a hold-out set, and saves the model to disk with joblib.
 
+This is a consumer of the feature store -- it connects to the feature store's
+registry and backend via st.connect() and reads pre-computed features. No
+feature definitions are needed here.
+
 Usage:
-    from ccfraud.pipelines.training import train
+    from fraud_detection.training import train
     train()
 """
 
@@ -21,6 +25,9 @@ import strata as st
 
 console = rc.Console()
 
+# Path to the feature store's strata.yaml (relative to fraud-detection/ root)
+FEATURE_STORE_CONFIG = Path(__file__).parent.parent.parent.parent / "feature-store" / "strata.yaml"
+
 
 def train(
     start: str = "2024-01-01",
@@ -30,7 +37,7 @@ def train(
     """Train a fraud detection model using Strata features.
 
     Steps:
-        1. Connect to the Strata project
+        1. Connect to the feature store
         2. Load the fraud_detection dataset via read_features()
         3. Split features and label
         4. Train an XGBClassifier
@@ -54,10 +61,10 @@ def train(
     console.rule("[bold blue]Fraud Detection Training Pipeline[/]")
     console.print()
 
-    # 1. Connect to Strata project
-    with console.status("[bold green]Connecting to Strata project..."):
-        project = st.connect()
-    console.print("[green]Connected to Strata project[/]")
+    # 1. Connect to the feature store
+    with console.status("[bold green]Connecting to feature store..."):
+        project = st.connect(config_path=str(FEATURE_STORE_CONFIG))
+    console.print("[green]Connected to feature store[/]")
 
     # 2. Load features
     with console.status(f"[bold green]Loading dataset 'fraud_detection' ({start} to {end})..."):

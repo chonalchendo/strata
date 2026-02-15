@@ -1,14 +1,15 @@
-"""Account source table for fraud detection.
+"""Account data source for fraud detection.
 
 Defines:
     accounts_source  -- BatchSource for account details CSV
-    accounts_st      -- SourceTable with account schema
+    AccountsSchema   -- Schema describing account columns
+    accounts_st      -- SourceTable registering account reference data
 
 Account data links customers to banks and provides home country
 information used in geographic risk analysis.
 """
 
-import ccfraud.entities as entities
+import features.entities as entities
 import strata as st
 
 # -- Source --
@@ -26,6 +27,8 @@ class AccountsSchema(st.Schema):
     home_country = st.Field(description="Account holder home country", dtype="string")
     email = st.Field(description="Account holder email", dtype="string")
 
+
+# -- Source table --
 
 accounts_st = st.SourceTable(
     name="accounts",

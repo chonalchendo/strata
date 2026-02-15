@@ -222,6 +222,11 @@ class BoundDataset:
         """Dataset name."""
         return self._dataset.name
 
+    @property
+    def feature_columns(self) -> list[str]:
+        """Feature column names in output order (excludes label)."""
+        return self._dataset.output_columns()
+
     def read_features(
         self,
         start: datetime | str,

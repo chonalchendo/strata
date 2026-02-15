@@ -1,8 +1,5 @@
-# Generated data
-data/
-
 # Trained models
-models/
+models/*.joblib
 
 # Strata runtime artifacts
 .strata/

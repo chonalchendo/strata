@@ -1,14 +1,15 @@
-"""Card source table for fraud detection.
+"""Card data source for fraud detection.
 
 Defines:
     cards_source  -- BatchSource for card details CSV
-    cards_st      -- SourceTable with card schema
+    CardsSchema   -- Schema describing card columns
+    cards_st      -- SourceTable registering card reference data
 
 Card data links credit cards to accounts and provides card metadata
 (type, brand, issue/expiry dates).
 """
 
-import ccfraud.entities as entities
+import features.entities as entities
 import strata as st
 
 # -- Source --
@@ -28,6 +29,8 @@ class CardsSchema(st.Schema):
     card_type = st.Field(description="Card type (debit/credit/prepaid)", dtype="string")
     brand = st.Field(description="Card brand (visa/mastercard/amex)", dtype="string")
 
+
+# -- Source table --
 
 cards_st = st.SourceTable(
     name="cards",
