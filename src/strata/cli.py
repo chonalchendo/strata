@@ -16,8 +16,11 @@ from typing import TYPE_CHECKING, Annotated
 
 if TYPE_CHECKING:
     import strata.build as build_mod
+    import strata.dag as dag_mod
     import strata.freshness as freshness_mod
     import strata.quality as quality_mod
+
+    from rich.tree import Tree
 
 import cyclopts
 from loguru import logger
@@ -1124,6 +1127,265 @@ def ls(
     except errors.StrataError as e:
         _handle_error(e, json_mode=json_output)
         raise SystemExit(1)
+
+
+@app.command
+def deps(
+    table: Annotated[
+        str | None,
+        cyclopts.Parameter(help="Table to show dependencies for"),
+    ] = None,
+    all_tables: Annotated[
+        bool,
+        cyclopts.Parameter(name="--all", help="Show full DAG"),
+    ] = False,
+    reverse: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name="--reverse",
+            help="Show downstream dependents instead of upstream dependencies",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        cyclopts.Parameter(name="--json", help="Output as JSON"),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name=["-v", "--verbose"], help="Enable debug logging"
+        ),
+    ] = False,
+    env_name: Annotated[
+        str | None,
+        cyclopts.Parameter(name="--env", help="Environment"),
+    ] = None,
+):
+    """Show dependency tree for feature tables.
+
+    With a table name, shows upstream dependencies (what this table
+    depends on). Use --reverse to show downstream dependents (what
+    depends on this table).
+
+    With --all, shows the full DAG as a tree with root tables at
+    the top and derived tables nested beneath.
+
+    Examples:
+        strata deps user_features              # Upstream deps
+        strata deps user_features --reverse    # Downstream dependents
+        strata deps --all                      # Full DAG
+        strata deps --all --json               # Full DAG as JSON
+    """
+    try:
+        import strata.dag as dag_mod
+
+        _configure_verbose(verbose)
+        strata_settings = settings.load_strata_settings(env=env_name)
+
+        # Validate arguments: exactly one of table or --all
+        if table is None and not all_tables:
+            if json_output:
+                console.print(
+                    json_lib.dumps(
+                        {
+                            "error": "Must provide a table name or --all",
+                            "code": "INVALID_ARGS",
+                        },
+                        indent=2,
+                    )
+                )
+            else:
+                console.print(
+                    "[red]Error:[/red] Must provide a table name or --all"
+                )
+                console.print(
+                    "[dim]Usage: strata deps <table> or strata deps --all[/dim]"
+                )
+            raise SystemExit(1)
+
+        if table is not None and all_tables:
+            if json_output:
+                console.print(
+                    json_lib.dumps(
+                        {
+                            "error": "Cannot use both a table name and --all",
+                            "code": "INVALID_ARGS",
+                        },
+                        indent=2,
+                    )
+                )
+            else:
+                console.print(
+                    "[red]Error:[/red] Cannot use both a table name and --all"
+                )
+                console.print(
+                    "[dim]Usage: strata deps <table> or strata deps --all[/dim]"
+                )
+            raise SystemExit(1)
+
+        # Discover feature tables and build DAG
+        discovered = _discover(strata_settings, quiet=json_output)
+        feature_tables = [
+            d.obj for d in discovered if d.kind == "feature_table"
+        ]
+
+        if not feature_tables:
+            if not json_output:
+                console.print("[dim]No feature tables found[/dim]")
+            return
+
+        dag = dag_mod.DAG()
+        dag.add_tables(feature_tables)
+
+        if all_tables:
+            _deps_all(dag, json_output=json_output)
+        else:
+            assert table is not None
+            _deps_single(dag, table, reverse=reverse, json_output=json_output)
+
+    except errors.StrataError as e:
+        _handle_error(e, json_mode=json_output)
+        raise SystemExit(1)
+
+
+def _deps_single(
+    dag: "dag_mod.DAG",
+    table_name: str,
+    *,
+    reverse: bool = False,
+    json_output: bool = False,
+) -> None:
+    """Display dependencies for a single table."""
+
+    if table_name not in dag:
+        raise errors.StrataError(
+            context=f"Showing dependencies for '{table_name}'",
+            cause="Table not found in DAG",
+            fix="Check the table name. Use 'strata deps --all' to see all tables.",
+        )
+
+    if json_output:
+        direction = "downstream" if reverse else "upstream"
+        if reverse:
+            dep_list = dag.get_downstream(table_name, include_self=False)
+        else:
+            dep_list = dag.get_upstream(table_name, include_self=False)
+
+        output_data = {
+            "table": table_name,
+            "direction": direction,
+            "dependencies": dep_list,
+        }
+        console.print(json_lib.dumps(output_data, indent=2))
+    else:
+        from rich.tree import Tree
+
+        direction_label = "dependents" if reverse else "dependencies"
+        tree = Tree(f"[bold]{table_name}[/bold]")
+        visited: set[str] = {table_name}
+        _build_dep_tree(dag, table_name, tree, visited, reverse=reverse)
+
+        if not tree.children:
+            console.print(
+                f"[bold]{table_name}[/bold] has no {direction_label}"
+            )
+        else:
+            console.print(tree)
+
+
+def _deps_all(
+    dag: "dag_mod.DAG",
+    *,
+    json_output: bool = False,
+) -> None:
+    """Display the full DAG."""
+
+    if json_output:
+        topo_order = dag.topological_sort()
+        nodes = dag.nodes
+        tables_data = []
+        for name in topo_order:
+            node = nodes[name]
+            tables_data.append(
+                {
+                    "name": name,
+                    "upstream": sorted(node.upstream),
+                    "downstream": sorted(node.downstream),
+                }
+            )
+
+        output_data = {
+            "tables": tables_data,
+            "topological_order": topo_order,
+        }
+        console.print(json_lib.dumps(output_data, indent=2))
+    else:
+        from rich.tree import Tree
+
+        tree = Tree("[bold]DAG[/bold]")
+        nodes = dag.nodes
+
+        # Find root nodes (no upstream deps in DAG)
+        roots = sorted(
+            name
+            for name, node in nodes.items()
+            if not any(dep in nodes for dep in node.upstream)
+        )
+
+        visited: set[str] = set()
+        for root_name in roots:
+            visited.add(root_name)
+            node = nodes[root_name]
+            label = f"[cyan]{root_name}[/cyan] [dim]({node.table.entity.name})[/dim]"
+            subtree = tree.add(label)
+            _build_dep_tree(
+                dag, root_name, subtree, visited, reverse=True
+            )
+
+        console.print(tree)
+
+
+def _build_dep_tree(
+    dag: "dag_mod.DAG",
+    table_name: str,
+    tree: "Tree",
+    visited: set[str],
+    *,
+    reverse: bool = False,
+) -> None:
+    """Recursively build a dependency tree for Rich Tree display.
+
+    Args:
+        dag: The DAG to traverse.
+        table_name: Current table node.
+        tree: Rich Tree node to add children to.
+        visited: Set of already-visited table names (cycle protection).
+        reverse: If True, follow downstream edges; otherwise upstream.
+    """
+
+    nodes = dag.nodes
+    node = nodes.get(table_name)
+    if node is None:
+        return
+
+    deps = node.downstream if reverse else node.upstream
+    for dep_name in sorted(deps):
+        if dep_name not in nodes:
+            continue
+        if dep_name in visited:
+            tree.add(f"[dim]{dep_name} (circular ref)[/dim]")
+            continue
+        visited.add(dep_name)
+
+        dep_node = nodes.get(dep_name)
+        label = f"[cyan]{dep_name}[/cyan]"
+        if dep_node and not reverse:
+            label += f" [dim]({dep_node.table.entity.name})[/dim]"
+        elif dep_node and reverse:
+            label += f" [dim]({dep_node.table.entity.name})[/dim]"
+
+        subtree = tree.add(label)
+        _build_dep_tree(dag, dep_name, subtree, visited, reverse=reverse)
 
 
 @app.command
