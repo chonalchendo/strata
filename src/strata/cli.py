@@ -2308,3 +2308,249 @@ def _render_lineage_json(result: object) -> None:
     }
 
     console.print(json_lib.dumps(output_data, indent=2))
+
+
+def _resolve_registry(
+    env_or_path: str,
+    strata_settings: settings.StrataSettings | None,
+) -> infra.RegistryKind:
+    """Resolve an environment name or file path to a registry instance.
+
+    Args:
+        env_or_path: Either an environment name from strata.yaml or a path
+            to a SQLite registry database file.
+        strata_settings: Loaded project settings (may be None if no strata.yaml).
+
+    Returns:
+        Registry instance ready for initialization.
+
+    Raises:
+        StrataError: If the environment or path cannot be resolved.
+    """
+    import strata.infra.backends.sqlite.registry as sqlite_reg
+
+    # Try environment name first
+    if strata_settings is not None and env_or_path in strata_settings.environments:
+        return strata_settings.environments[env_or_path].registry
+
+    # Check if it looks like a file path
+    if "/" in env_or_path or "\\" in env_or_path or env_or_path.endswith(".db"):
+        path = Path(env_or_path)
+        if not path.exists():
+            raise errors.StrataError(
+                context=f"Resolving registry path '{env_or_path}'",
+                cause="Registry file not found",
+                fix=f"Check the path exists: {env_or_path}",
+            )
+        return sqlite_reg.SqliteRegistry(path=str(path))
+
+    # Neither environment name nor file path
+    available = (
+        list(strata_settings.environments.keys())
+        if strata_settings is not None
+        else []
+    )
+    available_str = ", ".join(available) if available else "(none)"
+    raise errors.StrataError(
+        context=f"Resolving '{env_or_path}' as environment or registry path",
+        cause=f"'{env_or_path}' is not a known environment and does not look like a file path",
+        fix=f"Use an environment name ({available_str}) or a file path (e.g., .strata/registry.db)",
+    )
+
+
+def _compute_registry_diff(
+    from_reg: infra.RegistryKind,
+    to_reg: infra.RegistryKind,
+) -> diff.DiffResult:
+    """Compare two registries and produce a DiffResult.
+
+    Objects present in ``to_reg`` but not ``from_reg`` are CREATEs.
+    Objects in both with different hashes are UPDATEs.
+    Objects in both with same hash are UNCHANGED.
+    Objects in ``from_reg`` but not ``to_reg`` are DELETEs.
+
+    Args:
+        from_reg: Source registry ("from" side).
+        to_reg: Target registry ("to" side).
+
+    Returns:
+        DiffResult with all changes.
+    """
+    from_objects = from_reg.list_objects()
+    to_objects = to_reg.list_objects()
+
+    from_map = {(obj.kind, obj.name): obj for obj in from_objects}
+    to_map = {(obj.kind, obj.name): obj for obj in to_objects}
+
+    changes: list[diff.Change] = []
+
+    # All keys from both sides
+    all_keys = set(from_map.keys()) | set(to_map.keys())
+
+    for key in all_keys:
+        kind, name = key
+        in_from = key in from_map
+        in_to = key in to_map
+
+        if in_to and not in_from:
+            # Only in target: CREATE
+            to_obj = to_map[key]
+            changes.append(
+                diff.Change(
+                    operation=diff.ChangeOperation.CREATE,
+                    kind=kind,
+                    name=name,
+                    old_hash=None,
+                    new_hash=to_obj.spec_hash,
+                    spec_json=to_obj.spec_json,
+                )
+            )
+        elif in_from and in_to:
+            from_obj = from_map[key]
+            to_obj = to_map[key]
+            if from_obj.spec_hash != to_obj.spec_hash:
+                # Different hash: UPDATE
+                changes.append(
+                    diff.Change(
+                        operation=diff.ChangeOperation.UPDATE,
+                        kind=kind,
+                        name=name,
+                        old_hash=from_obj.spec_hash,
+                        new_hash=to_obj.spec_hash,
+                        spec_json=to_obj.spec_json,
+                    )
+                )
+            else:
+                # Same hash: UNCHANGED
+                changes.append(
+                    diff.Change(
+                        operation=diff.ChangeOperation.UNCHANGED,
+                        kind=kind,
+                        name=name,
+                        old_hash=from_obj.spec_hash,
+                        new_hash=to_obj.spec_hash,
+                        spec_json=to_obj.spec_json,
+                    )
+                )
+        elif in_from and not in_to:
+            # Only in source: DELETE
+            from_obj = from_map[key]
+            changes.append(
+                diff.Change(
+                    operation=diff.ChangeOperation.DELETE,
+                    kind=kind,
+                    name=name,
+                    old_hash=from_obj.spec_hash,
+                    new_hash=None,
+                    spec_json=None,
+                )
+            )
+
+    # Sort for deterministic output
+    changes.sort(key=lambda c: (c.kind, c.name))
+
+    return diff.DiffResult(changes=changes)
+
+
+@app.command(name="diff")
+def env_diff(
+    from_env: Annotated[
+        str,
+        cyclopts.Parameter(
+            name="--from", help="Source environment name or registry path"
+        ),
+    ],
+    to_env: Annotated[
+        str,
+        cyclopts.Parameter(
+            name="--to", help="Target environment name or registry path"
+        ),
+    ],
+    json_output: Annotated[
+        bool,
+        cyclopts.Parameter(name="--json", help="Output as JSON"),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name=["-v", "--verbose"], help="Enable debug logging"
+        ),
+    ] = False,
+):
+    """Compare registries across environments.
+
+    Shows what's different between two environments: which definitions
+    exist in one but not the other, and which have been modified. Useful
+    for promotion workflows and environment parity checks.
+
+    Both --from and --to are required. They accept either environment
+    names from strata.yaml or direct paths to SQLite registry files.
+
+    Examples:
+        strata diff --from dev --to staging       # Compare environments
+        strata diff --from .strata/dev.db --to .strata/stg.db  # Compare files
+        strata diff --from dev --to staging --json # JSON output
+    """
+    try:
+        _configure_verbose(verbose)
+
+        # Try to load settings (may fail if no strata.yaml -- ok if both args are paths)
+        strata_settings: settings.StrataSettings | None = None
+        try:
+            strata_settings = settings.load_strata_settings()
+        except errors.StrataError:
+            pass
+
+        # Resolve both registries
+        from_reg = _resolve_registry(from_env, strata_settings)
+        to_reg = _resolve_registry(to_env, strata_settings)
+
+        # Initialize both registries
+        from_reg.initialize()
+        to_reg.initialize()
+
+        # Compute cross-registry diff
+        result = _compute_registry_diff(from_reg, to_reg)
+
+        if json_output:
+            _render_diff_json(result, from_env, to_env)
+        else:
+            console.print(
+                f"[bold]Comparing:[/bold] {from_env} -> {to_env}"
+            )
+            console.print()
+            output.render_diff(result, show_unchanged=True)
+
+    except errors.StrataError as e:
+        _handle_error(e, json_mode=json_output)
+        raise SystemExit(1)
+
+
+def _render_diff_json(
+    result: diff.DiffResult,
+    from_label: str,
+    to_label: str,
+) -> None:
+    """Output cross-environment diff as machine-readable JSON."""
+    changes_data = []
+    for change in result.changes:
+        if change.operation == diff.ChangeOperation.UNCHANGED:
+            continue
+        changes_data.append(
+            {
+                "operation": change.operation.value,
+                "kind": change.kind,
+                "name": change.name,
+                "from_hash": change.old_hash[:8] if change.old_hash else None,
+                "to_hash": change.new_hash[:8] if change.new_hash else None,
+            }
+        )
+
+    output_data = {
+        "from": from_label,
+        "to": to_label,
+        "summary": result.summary(),
+        "changes": changes_data,
+    }
+
+    console.print(json_lib.dumps(output_data, indent=2))
