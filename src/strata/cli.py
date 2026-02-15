@@ -2119,3 +2119,192 @@ def _publish_tables(
                 elapsed_total,
             )
         )
+
+
+@app.command
+def lineage(
+    target: Annotated[
+        str,
+        cyclopts.Parameter(
+            help="Feature to trace, as table.feature or table_name to list features"
+        ),
+    ],
+    json_output: Annotated[
+        bool,
+        cyclopts.Parameter(name="--json", help="Output as JSON"),
+    ] = False,
+    verbose: Annotated[
+        bool,
+        cyclopts.Parameter(
+            name=["-v", "--verbose"], help="Enable debug logging"
+        ),
+    ] = False,
+    env_name: Annotated[
+        str | None,
+        cyclopts.Parameter(name="--env", help="Environment"),
+    ] = None,
+):
+    """Trace column-level lineage for a feature.
+
+    Shows the data flow from source columns through transforms and
+    aggregations to the final feature output. Useful for debugging
+    data quality issues and understanding feature provenance.
+
+    Use table.feature format to trace a specific feature, or just
+    a table name to list available features.
+
+    Examples:
+        strata lineage user_features.spend_90d   # Trace specific feature
+        strata lineage user_features              # List available features
+        strata lineage user_features.spend_90d --json  # JSON output
+    """
+    try:
+        import strata.lineage as lineage_mod
+
+        _configure_verbose(verbose)
+        strata_settings = settings.load_strata_settings(env=env_name)
+
+        # Parse target: table.feature or just table
+        if "." in target:
+            table_name, feature_name = target.split(".", 1)
+        else:
+            table_name = target
+            feature_name = None
+
+        # Discover definitions and find the target table
+        discovered = _discover(strata_settings, quiet=json_output)
+        feature_tables = {
+            d.obj.name: d.obj
+            for d in discovered
+            if d.kind == "feature_table"
+        }
+
+        if table_name not in feature_tables:
+            available = sorted(feature_tables.keys())
+            raise errors.StrataError(
+                context=f"Tracing lineage for '{target}'",
+                cause=f"Table '{table_name}' not found",
+                fix="Available tables: {}".format(
+                    ", ".join(available) if available else "(none)"
+                ),
+            )
+
+        ft = feature_tables[table_name]
+
+        if feature_name is None:
+            # List available features
+            features = lineage_mod.list_table_features(ft)
+
+            if json_output:
+                output_data = {
+                    "table": table_name,
+                    "features": features,
+                }
+                console.print(json_lib.dumps(output_data, indent=2))
+            else:
+                console.print(
+                    f"[bold]Features in {table_name}:[/bold]"
+                )
+                console.print()
+                if features:
+                    for fname in features:
+                        console.print(
+                            f"  [cyan]{fname}[/cyan]"
+                        )
+                    console.print()
+                    console.print(
+                        f"[dim]Trace with: strata lineage {table_name}.<feature>[/dim]"
+                    )
+                else:
+                    console.print(
+                        "[dim]No computed features defined. "
+                        "Use aggregate() or @feature decorator.[/dim]"
+                    )
+            return
+
+        # Trace specific feature lineage
+        try:
+            result = lineage_mod.trace_feature_lineage(feature_name, ft)
+        except ValueError:
+            available = lineage_mod.list_table_features(ft)
+            raise errors.StrataError(
+                context=f"Tracing lineage for '{target}'",
+                cause=f"Feature '{feature_name}' not found in table '{table_name}'",
+                fix="Available features: {}".format(
+                    ", ".join(available) if available else "(none)"
+                ),
+            )
+
+        if json_output:
+            _render_lineage_json(result)
+        else:
+            _render_lineage_rich(result)
+
+    except errors.StrataError as e:
+        _handle_error(e, json_mode=json_output)
+        raise SystemExit(1)
+
+
+def _render_lineage_rich(result: object) -> None:
+    """Render lineage as Rich-formatted arrow chain."""
+    import strata.lineage as lineage_mod
+
+    lineage_result: lineage_mod.FeatureLineage = result  # type: ignore[assignment]
+
+    console.print(
+        f"[bold]Lineage: {lineage_result.table_name}.{lineage_result.feature_name}[/bold]"
+    )
+    console.print()
+
+    # Display chain as arrow flow
+    for i, node in enumerate(lineage_result.chain):
+        if i == 0:
+            # Source node
+            console.print(
+                f"  [cyan]{node.table}[/cyan].[cyan]{node.column}[/cyan]"
+            )
+        else:
+            # Transformation node
+            if node.transform:
+                console.print(
+                    f"    -> [yellow]{node.transform}[/yellow] [dim][{node.table}][/dim]"
+                )
+            else:
+                console.print(
+                    f"    -> [cyan]{node.column}[/cyan] [dim][{node.table}][/dim]"
+                )
+
+    console.print()
+
+    if lineage_result.entity_keys:
+        console.print(
+            f"  [dim]Entity keys: {', '.join(lineage_result.entity_keys)}[/dim]"
+        )
+    if lineage_result.timestamp_field:
+        console.print(
+            f"  [dim]Timestamp: {lineage_result.timestamp_field}[/dim]"
+        )
+
+
+def _render_lineage_json(result: object) -> None:
+    """Output lineage as machine-readable JSON."""
+    import strata.lineage as lineage_mod
+
+    lineage_result: lineage_mod.FeatureLineage = result  # type: ignore[assignment]
+
+    output_data = {
+        "feature": lineage_result.feature_name,
+        "table": lineage_result.table_name,
+        "chain": [
+            {
+                "column": node.column,
+                "table": node.table,
+                "transform": node.transform,
+            }
+            for node in lineage_result.chain
+        ],
+        "entity_keys": lineage_result.entity_keys,
+        "timestamp_field": lineage_result.timestamp_field,
+    }
+
+    console.print(json_lib.dumps(output_data, indent=2))
