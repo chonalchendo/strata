@@ -241,15 +241,15 @@ class TestSingleTableBuild:
 
 
 # ---------------------------------------------------------------------------
-# Default write_mode (append)
+# Default write_mode (overwrite)
 # ---------------------------------------------------------------------------
 
 
 class TestDefaultWriteMode:
-    def test_append_is_default(
+    def test_overwrite_is_default(
         self, build_engine, mock_backend, user_entity, transaction_source
     ):
-        """Default write_mode 'append' should be passed to write_table."""
+        """Default write_mode 'overwrite' should be passed to write_table."""
         table = core.FeatureTable(
             name="user_transactions",
             source=transaction_source,
@@ -267,7 +267,7 @@ class TestDefaultWriteMode:
         build_engine.build(tables=[table])
 
         write_call = mock_backend.write_table.call_args
-        assert write_call.kwargs["mode"] == "append"
+        assert write_call.kwargs["mode"] == "overwrite"
         assert write_call.kwargs["merge_keys"] is None
 
 

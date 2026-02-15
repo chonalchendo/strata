@@ -22,14 +22,14 @@ def source():
 
 
 class TestWriteMode:
-    def test_default_is_append(self, entity, source):
+    def test_default_is_overwrite(self, entity, source):
         table = core.FeatureTable(
             name="test",
             source=source,
             entity=entity,
             timestamp_field="ts",
         )
-        assert table.write_mode == "append"
+        assert table.write_mode == "overwrite"
 
     def test_merge_mode(self, entity, source):
         table = core.FeatureTable(

@@ -65,7 +65,7 @@ class FeatureTable(StrataBaseModel):
     tags: dict[str, str] | None = None
 
     # Write semantics
-    write_mode: Literal["append", "merge"] = "append"
+    write_mode: Literal["overwrite", "append", "merge"] = "overwrite"
     merge_keys: list[str] | None = None  # None = use entity.join_keys
     lookback: timedelta | None = None  # Late-arriving data window
 
