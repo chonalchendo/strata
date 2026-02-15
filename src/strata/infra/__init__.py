@@ -1,3 +1,8 @@
-from strata.infra.factory import BackendKind, OnlineStoreKind, RegistryKind
+from strata.infra.factory import (
+    BackendKind,
+    OnlineStoreKind,
+    RegistryKind,
+    StorageKind,
+)
 
-__all__ = ["BackendKind", "OnlineStoreKind", "RegistryKind"]
+__all__ = ["BackendKind", "OnlineStoreKind", "RegistryKind", "StorageKind"]

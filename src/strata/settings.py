@@ -103,12 +103,18 @@ class EnvironmentSettings(Settings):
     Each environment specifies its own registry and backend.
     The backend handles both compute (Ibis connection) and storage (format I/O).
     The catalog field enables environment-specific catalog injection for sources.
+
+    The optional ``storage`` field overrides where data lives (S3, GCS).
+    When absent, the backend uses its default location (e.g., local filesystem).
     """
 
     catalog: str | None = None
     registry: infra.RegistryKind = pdt.Field(..., discriminator="kind")
     backend: infra.BackendKind = pdt.Field(..., discriminator="kind")
     online_store: infra.OnlineStoreKind | None = None
+    storage: infra.StorageKind | None = pdt.Field(
+        default=None, discriminator="kind"
+    )
 
 
 class StrataSettings(Settings):

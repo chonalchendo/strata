@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, override
+from typing import Any, TYPE_CHECKING, Annotated, Literal, override
 
 import pyarrow as pa
 import pydantic as pdt
@@ -26,16 +26,19 @@ class DuckDBBackend(base.BaseBackend):
     instance (Parquet or Delta). Supports local files, S3 paths, and
     MotherDuck via the database and path configuration.
 
+    When ``storage`` is set (a ``BaseStorage`` instance), data paths resolve
+    to cloud URIs (e.g., ``s3://bucket/prefix/table_name``) and
+    ``storage_options`` are passed through to delta-rs for authentication.
+
     Configuration examples:
         Local development:
             DuckDBBackend(path=".strata/data", catalog="features")
 
-        S3 storage:
+        With S3 storage override:
             DuckDBBackend(
-                database=":memory:",
-                path="s3://bucket/features",
+                path=".strata/data",
                 catalog="features",
-                extensions=["httpfs"],
+                storage=S3Storage(bucket="my-bucket", prefix="features"),
             )
 
         MotherDuck:
@@ -56,14 +59,36 @@ class DuckDBBackend(base.BaseBackend):
         formats.ParquetFormat()
     )
     motherduck_token: str | None = None
+    storage: Any = None
+    """Optional cloud storage config (BaseStorage instance).
 
-    def _table_path(self, table_name: str) -> Path:
-        """Resolve the filesystem path for a named table.
+    When set, ``_table_path()`` returns a cloud URI and
+    ``_storage_options()`` returns the credentials dict for delta-rs.
+    Uses ``Any`` type to avoid circular import complexity.
+    """
+
+    def _table_path(self, table_name: str) -> str:
+        """Resolve the path or cloud URI for a named table.
+
+        When storage is configured, delegates to ``storage.table_uri()``.
+        Otherwise returns the local filesystem path.
 
         Returns:
-            Path like: {path}/{catalog}/{table_name}
+            String path or cloud URI for the table.
         """
-        return Path(self.path) / self.catalog / table_name
+        if self.storage is not None:
+            return self.storage.table_uri(table_name)
+        return str(Path(self.path) / self.catalog / table_name)
+
+    def _storage_options(self) -> dict[str, str] | None:
+        """Return storage options for delta-rs, or None for local.
+
+        Returns:
+            Credentials dict when storage is configured, None otherwise.
+        """
+        if self.storage is not None:
+            return self.storage.storage_options() or None
+        return None
 
     @override
     def connect(self) -> "ibis.BaseBackend":
@@ -161,6 +186,7 @@ class DuckDBBackend(base.BaseBackend):
             data=data,
             mode=mode,
             merge_keys=merge_keys,
+            storage_options=self._storage_options(),
         )
 
     @override
@@ -179,16 +205,26 @@ class DuckDBBackend(base.BaseBackend):
             PyArrow Table with the data.
         """
         table_path = self._table_path(table_name)
-        return self.format.read(path=table_path, version=version)
+        return self.format.read(
+            path=table_path,
+            version=version,
+            storage_options=self._storage_options(),
+        )
 
     @override
     def drop_table(self, table_name: str) -> None:
-        """Remove a table and all its data (file or directory).
+        """Remove a table and all its data.
+
+        For local storage, removes the file or directory.
+        For cloud storage, skips filesystem deletion (delta-rs handles
+        cloud object lifecycle).
 
         Args:
             table_name: Logical table name to drop.
         """
-        table_path = self._table_path(table_name)
+        if self.storage is not None:
+            return  # Cloud path deletion handled by delta-rs, not filesystem
+        table_path = Path(self._table_path(table_name))
         if table_path.is_dir():
             shutil.rmtree(table_path)
         elif table_path.is_file():
@@ -216,16 +252,31 @@ class DuckDBBackend(base.BaseBackend):
             partition_col=partition_col,
             start=start,
             end=end,
+            storage_options=self._storage_options(),
         )
 
     @override
     def table_exists(self, table_name: str) -> bool:
-        """Check if a table directory exists on disk.
+        """Check if a table exists.
+
+        For local storage, checks the filesystem.
+        For cloud storage, attempts to open the DeltaTable.
 
         Args:
             table_name: Logical table name.
 
         Returns:
-            True if the table directory exists.
+            True if the table exists.
         """
-        return self._table_path(table_name).exists()
+        if self.storage is not None:
+            import deltalake as dl
+
+            try:
+                dl.DeltaTable(
+                    self._table_path(table_name),
+                    storage_options=self._storage_options(),
+                )
+                return True
+            except Exception:
+                return False
+        return Path(self._table_path(table_name)).exists()

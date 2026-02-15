@@ -32,13 +32,16 @@ class BaseFormat(
         path: Path,
         version: int | None = None,
         timestamp: str | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> pa.Table:
         """Read data from the given path.
 
         Args:
-            path: Resolved filesystem path to the data.
+            path: Resolved filesystem path or cloud URI to the data.
             version: Optional version for time-travel reads (Delta only).
             timestamp: Optional timestamp for time-travel reads (Delta only).
+            storage_options: Optional credentials/options for cloud storage
+                (passed through to delta-rs).
 
         Returns:
             PyArrow Table with the data.
@@ -52,14 +55,17 @@ class BaseFormat(
         data: pa.Table,
         mode: str = "append",
         merge_keys: list[str] | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> None:
         """Write data to the given path.
 
         Args:
-            path: Resolved filesystem path for output.
+            path: Resolved filesystem path or cloud URI for output.
             data: PyArrow Table to write.
             mode: Write mode -- "append" or "merge".
             merge_keys: Keys for merge upsert (required when mode="merge").
+            storage_options: Optional credentials/options for cloud storage
+                (passed through to delta-rs).
         """
         ...
 
@@ -69,6 +75,7 @@ class BaseFormat(
         partition_col: str,
         start: str,
         end: str,
+        storage_options: dict[str, str] | None = None,
     ) -> None:
         """Delete data within a partition range.
 
@@ -76,10 +83,12 @@ class BaseFormat(
         Default raises NotImplementedError.
 
         Args:
-            path: Resolved filesystem path to the data.
+            path: Resolved filesystem path or cloud URI to the data.
             partition_col: Column to filter on.
             start: Range start value (inclusive).
             end: Range end value (exclusive).
+            storage_options: Optional credentials/options for cloud storage
+                (passed through to delta-rs).
         """
         msg = f"delete_range not supported for format: {self.kind}"
         raise NotImplementedError(msg)
@@ -102,11 +111,14 @@ class DeltaFormat(BaseFormat):
         path: Path,
         version: int | None = None,
         timestamp: str | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> pa.Table:
         """Read a Delta table, optionally at a specific version or timestamp."""
         import deltalake as dl
 
-        dt = dl.DeltaTable(str(path), version=version)
+        dt = dl.DeltaTable(
+            str(path), version=version, storage_options=storage_options
+        )
         if timestamp is not None:
             dt.load_as_version(timestamp)
         return dt.to_pyarrow_table()
@@ -118,6 +130,7 @@ class DeltaFormat(BaseFormat):
         data: pa.Table,
         mode: str = "append",
         merge_keys: list[str] | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> None:
         """Write data to a Delta table.
 
@@ -129,8 +142,10 @@ class DeltaFormat(BaseFormat):
         str_path = str(path)
 
         if mode == "merge" and merge_keys:
-            if dl.DeltaTable.is_deltatable(str_path):
-                dt = dl.DeltaTable(str_path)
+            if dl.DeltaTable.is_deltatable(
+                str_path, storage_options=storage_options
+            ):
+                dt = dl.DeltaTable(str_path, storage_options=storage_options)
                 predicate = " AND ".join(
                     f"target.{k} = source.{k}" for k in merge_keys
                 )
@@ -152,6 +167,7 @@ class DeltaFormat(BaseFormat):
                     data,
                     mode="overwrite",
                     partition_by=self.partition_columns,
+                    storage_options=storage_options,
                 )
         else:
             # Append mode
@@ -160,6 +176,7 @@ class DeltaFormat(BaseFormat):
                 data,
                 mode="append",
                 partition_by=self.partition_columns,
+                storage_options=storage_options,
             )
 
     @override
@@ -169,15 +186,18 @@ class DeltaFormat(BaseFormat):
         partition_col: str,
         start: str,
         end: str,
+        storage_options: dict[str, str] | None = None,
     ) -> None:
         """Delete rows from a Delta table within a partition range."""
         import deltalake as dl
 
         str_path = str(path)
-        if not dl.DeltaTable.is_deltatable(str_path):
+        if not dl.DeltaTable.is_deltatable(
+            str_path, storage_options=storage_options
+        ):
             return  # Nothing to delete
 
-        dt = dl.DeltaTable(str_path)
+        dt = dl.DeltaTable(str_path, storage_options=storage_options)
         predicate = (
             f"{partition_col} >= '{start}' AND {partition_col} < '{end}'"
         )
@@ -201,6 +221,7 @@ class ParquetFormat(BaseFormat):
         path: Path,
         version: int | None = None,
         timestamp: str | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> pa.Table:
         """Read a Parquet file or directory of Parquet files."""
         return pq.read_table(str(path))
@@ -212,12 +233,16 @@ class ParquetFormat(BaseFormat):
         data: pa.Table,
         mode: str = "append",
         merge_keys: list[str] | None = None,
+        storage_options: dict[str, str] | None = None,
     ) -> None:
         """Write data to a Parquet file.
 
         For append mode, overwrites the file (Parquet doesn't support
         native appends -- the caller should manage file naming).
         Merge mode is not supported for Parquet.
+
+        Note: storage_options is accepted for interface compatibility
+        but ignored (cloud Parquet not in scope).
         """
         if mode == "merge":
             msg = (
