@@ -28,8 +28,12 @@ class FeatureLineage:
 
     feature_name: str  # Output feature name
     table_name: str  # Feature table it belongs to
-    chain: list[LineageNode] = field(default_factory=list)  # Ordered: source -> ... -> output
-    entity_keys: list[str] = field(default_factory=list)  # Join keys used in aggregation
+    chain: list[LineageNode] = field(
+        default_factory=list
+    )  # Ordered: source -> ... -> output
+    entity_keys: list[str] = field(
+        default_factory=list
+    )  # Join keys used in aggregation
     timestamp_field: str | None = None  # Timestamp used for windowing
 
 

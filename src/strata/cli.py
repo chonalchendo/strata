@@ -1289,9 +1289,7 @@ def _deps_single(
         _build_dep_tree(dag, table_name, tree, visited, reverse=reverse)
 
         if not tree.children:
-            console.print(
-                f"[bold]{table_name}[/bold] has no {direction_label}"
-            )
+            console.print(f"[bold]{table_name}[/bold] has no {direction_label}")
         else:
             console.print(tree)
 
@@ -1341,9 +1339,7 @@ def _deps_all(
             node = nodes[root_name]
             label = f"[cyan]{root_name}[/cyan] [dim]({node.table.entity.name})[/dim]"
             subtree = tree.add(label)
-            _build_dep_tree(
-                dag, root_name, subtree, visited, reverse=True
-            )
+            _build_dep_tree(dag, root_name, subtree, visited, reverse=True)
 
         console.print(tree)
 
@@ -2167,9 +2163,7 @@ def lineage(
         # Discover definitions and find the target table
         discovered = _discover(strata_settings, quiet=json_output)
         feature_tables = {
-            d.obj.name: d.obj
-            for d in discovered
-            if d.kind == "feature_table"
+            d.obj.name: d.obj for d in discovered if d.kind == "feature_table"
         }
 
         if table_name not in feature_tables:
@@ -2195,15 +2189,11 @@ def lineage(
                 }
                 console.print(json_lib.dumps(output_data, indent=2))
             else:
-                console.print(
-                    f"[bold]Features in {table_name}:[/bold]"
-                )
+                console.print(f"[bold]Features in {table_name}:[/bold]")
                 console.print()
                 if features:
                     for fname in features:
-                        console.print(
-                            f"  [cyan]{fname}[/cyan]"
-                        )
+                        console.print(f"  [cyan]{fname}[/cyan]")
                     console.print()
                     console.print(
                         f"[dim]Trace with: strata lineage {table_name}.<feature>[/dim]"
@@ -2266,9 +2256,7 @@ def _render_lineage_rich(result: "lineage_mod.FeatureLineage") -> None:
             f"  [dim]Entity keys: {', '.join(result.entity_keys)}[/dim]"
         )
     if result.timestamp_field:
-        console.print(
-            f"  [dim]Timestamp: {result.timestamp_field}[/dim]"
-        )
+        console.print(f"  [dim]Timestamp: {result.timestamp_field}[/dim]")
 
 
 def _render_lineage_json(result: "lineage_mod.FeatureLineage") -> None:
@@ -2318,6 +2306,23 @@ def _resolve_delta_table_path(
         )
 
     return table_path
+
+
+def _normalize_timestamp(ts: object) -> datetime | None:
+    """Normalize a Delta-log timestamp (epoch-ms int or datetime) to datetime."""
+    if ts is None:
+        return None
+    if isinstance(ts, int):
+        return datetime.fromtimestamp(ts / 1000)
+    if isinstance(ts, datetime):
+        return ts
+    return None
+
+
+def _format_timestamp(ts: object) -> str:
+    """Format a Delta-log timestamp for display."""
+    dt = _normalize_timestamp(ts)
+    return dt.strftime("%Y-%m-%d %H:%M:%S") if dt else "-"
 
 
 def _parse_timestamp_filter(value: str) -> datetime:
@@ -2376,9 +2381,7 @@ def history(
     ] = None,
     to_version: Annotated[
         int | None,
-        cyclopts.Parameter(
-            name="--to-version", help="End version (inclusive)"
-        ),
+        cyclopts.Parameter(name="--to-version", help="End version (inclusive)"),
     ] = None,
     since: Annotated[
         str | None,
@@ -2436,9 +2439,7 @@ def history(
                 "History requires Delta format (set format: delta in strata.yaml)."
             )
             if json_output:
-                console.print(
-                    json_lib.dumps({"error": msg}, indent=2)
-                )
+                console.print(json_lib.dumps({"error": msg}, indent=2))
             else:
                 console.print(f"[yellow]{msg}[/yellow]")
             return
@@ -2452,26 +2453,24 @@ def history(
                 e for e in entries if e.get("version", 0) >= from_version
             ]
         if to_version is not None:
-            entries = [
-                e for e in entries if e.get("version", 0) <= to_version
-            ]
+            entries = [e for e in entries if e.get("version", 0) <= to_version]
 
-        # Filter by time range
+        # Filter by time range (timestamps may be epoch-ms ints or datetimes)
         if since is not None:
             since_dt = _parse_timestamp_filter(since)
             entries = [
                 e
                 for e in entries
-                if e.get("timestamp") is not None
-                and e["timestamp"] >= since_dt
+                if (ts := _normalize_timestamp(e.get("timestamp"))) is not None
+                and ts >= since_dt
             ]
         if until is not None:
             until_dt = _parse_timestamp_filter(until)
             entries = [
                 e
                 for e in entries
-                if e.get("timestamp") is not None
-                and e["timestamp"] <= until_dt
+                if (ts := _normalize_timestamp(e.get("timestamp"))) is not None
+                and ts <= until_dt
             ]
 
         if json_output:
@@ -2507,8 +2506,7 @@ def _render_history_compact(table_name: str, entries: list[dict]) -> None:
 
     for entry in entries:
         version = str(entry.get("version", "?"))
-        ts = entry.get("timestamp")
-        ts_str = ts.strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+        ts_str = _format_timestamp(entry.get("timestamp"))
         operation = entry.get("operation", "-")
         metrics = entry.get("operationMetrics", {}) or {}
         rows = _format_row_count(metrics)
@@ -2531,8 +2529,7 @@ def _render_history_detail(table_name: str, entries: list[dict]) -> None:
 
     for entry in entries:
         version = entry.get("version", "?")
-        ts = entry.get("timestamp")
-        ts_str = ts.strftime("%Y-%m-%d %H:%M:%S") if ts else "-"
+        ts_str = _format_timestamp(entry.get("timestamp"))
         operation = entry.get("operation", "-")
         metrics = entry.get("operationMetrics", {}) or {}
         params = entry.get("operationParameters", {}) or {}
@@ -2558,8 +2555,8 @@ def _render_history_json(table_name: str, entries: list[dict]) -> None:
     for entry in entries:
         version_data: dict = {
             "version": entry.get("version"),
-            "timestamp": entry["timestamp"].isoformat()
-            if entry.get("timestamp")
+            "timestamp": dt.isoformat()
+            if (dt := _normalize_timestamp(entry.get("timestamp")))
             else None,
             "operation": entry.get("operation"),
             "operationMetrics": entry.get("operationMetrics"),
@@ -2578,9 +2575,7 @@ def changes(
     ],
     rows: Annotated[
         bool,
-        cyclopts.Parameter(
-            name="--rows", help="Show actual changed row data"
-        ),
+        cyclopts.Parameter(name="--rows", help="Show actual changed row data"),
     ] = False,
     limit: Annotated[
         int,
@@ -2597,21 +2592,15 @@ def changes(
     ] = None,
     to_version: Annotated[
         int | None,
-        cyclopts.Parameter(
-            name="--to-version", help="End version (inclusive)"
-        ),
+        cyclopts.Parameter(name="--to-version", help="End version (inclusive)"),
     ] = None,
     since: Annotated[
         str | None,
-        cyclopts.Parameter(
-            name="--since", help="Start timestamp (ISO 8601)"
-        ),
+        cyclopts.Parameter(name="--since", help="Start timestamp (ISO 8601)"),
     ] = None,
     until: Annotated[
         str | None,
-        cyclopts.Parameter(
-            name="--until", help="End timestamp (ISO 8601)"
-        ),
+        cyclopts.Parameter(name="--until", help="End timestamp (ISO 8601)"),
     ] = None,
     json_output: Annotated[
         bool,
@@ -2656,9 +2645,7 @@ def changes(
                 "Changes requires Delta format (set format: delta in strata.yaml)."
             )
             if json_output:
-                console.print(
-                    json_lib.dumps({"error": msg}, indent=2)
-                )
+                console.print(json_lib.dumps({"error": msg}, indent=2))
             else:
                 console.print(f"[yellow]{msg}[/yellow]")
             return
@@ -2683,6 +2670,7 @@ def changes(
             exc_msg = str(exc).lower()
             if (
                 "change data feed" in exc_msg
+                or "change data" in exc_msg
                 or "cdf" in exc_msg
                 or "not enabled" in exc_msg
             ):
@@ -2720,9 +2708,7 @@ def _summarize_cdf_versions(
 
     versions_col = cdf_table.column("_commit_version")
     change_types_col = cdf_table.column("_change_type")
-    unique_versions = sorted(
-        pc.unique(versions_col).to_pylist(), reverse=True
-    )
+    unique_versions = sorted(pc.unique(versions_col).to_pylist(), reverse=True)
 
     result = []
     for version in unique_versions:
@@ -2766,9 +2752,7 @@ def _render_changes_summary(table_name: str, cdf_table: "pa.Table") -> None:
         f"version {v_min}" if v_min == v_max else f"versions {v_min}-{v_max}"
     )
 
-    console.print(
-        f"[bold]Changes: {table_name}[/bold] ({range_str})"
-    )
+    console.print(f"[bold]Changes: {table_name}[/bold] ({range_str})")
     console.print()
 
     for v in versions:
@@ -2857,9 +2841,7 @@ def _render_changes_rows_json(
         "total": total,
         "limit": limit,
     }
-    console.print(
-        json_lib.dumps(output_data, indent=2, default=str)
-    )
+    console.print(json_lib.dumps(output_data, indent=2, default=str))
 
 
 def _resolve_registry(
@@ -2870,7 +2852,10 @@ def _resolve_registry(
     import strata.infra.backends.sqlite.registry as sqlite_reg
 
     # Try environment name first
-    if strata_settings is not None and env_or_path in strata_settings.environments:
+    if (
+        strata_settings is not None
+        and env_or_path in strata_settings.environments
+    ):
         return strata_settings.environments[env_or_path].registry
 
     # Check if it looks like a file path
@@ -3042,9 +3027,7 @@ def env_diff(
         if json_output:
             _render_diff_json(result, from_env, to_env)
         else:
-            console.print(
-                f"[bold]Comparing:[/bold] {from_env} -> {to_env}"
-            )
+            console.print(f"[bold]Comparing:[/bold] {from_env} -> {to_env}")
             console.print()
             output.render_diff(result, show_unchanged=True)
 
