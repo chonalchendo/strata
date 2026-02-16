@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
-import strata.infra as infra
 import strata.infra.backends.databricks as databricks_mod
 import strata.infra.backends.duckdb as duckdb_mod
 import strata.infra.backends.motherduck as motherduck_mod
