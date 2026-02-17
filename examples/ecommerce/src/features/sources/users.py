@@ -14,7 +14,11 @@ import strata as st
 users_source = st.BatchSource(
     name="User demographics",
     description="User signup and demographic data",
-    config=st.LocalSourceConfig(path="data/users.csv", format="csv"),
+    config=st.DatabricksSourceConfig(
+        catalog="ecommerce",
+        schema_name="gold",
+        table="dim_users",
+    ),
     timestamp_field="signup_date",
 )
 

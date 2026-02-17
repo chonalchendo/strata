@@ -2,10 +2,14 @@
 
 Demonstrates looking up features for individual users via the online store.
 Run after the pipeline (run_pipeline.py) to ensure data is published.
+
+Usage:
+    python scripts/run_serving.py [--env dev]
 """
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 import strata as st
@@ -14,11 +18,17 @@ EXAMPLE_DIR = Path(__file__).parent.parent
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Online serving demo")
+    parser.add_argument(
+        "--env", default="dev", help="Target environment (controls catalog suffix)"
+    )
+    args = parser.parse_args()
+
     print("=" * 60)
-    print("E-commerce Online Serving Demo")
+    print(f"E-commerce Online Serving Demo (env={args.env})")
     print("=" * 60)
 
-    project = st.connect(config_path=EXAMPLE_DIR / "strata.yaml")
+    project = st.connect(config_path=EXAMPLE_DIR / "strata.yaml", env=args.env)
     ds = project.get_dataset("recommendations")
 
     # Look up features for sample users

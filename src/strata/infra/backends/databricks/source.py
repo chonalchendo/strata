@@ -28,8 +28,18 @@ class DatabricksSourceConfig(base.BaseSourceConfig):
     catalog: str = pdt.Field(description="Unity Catalog catalog name")
     schema_name: str = pdt.Field(description="Unity Catalog schema name")
     table: str = pdt.Field(description="Table name within the schema")
+    env: str = pdt.Field(
+        default="", description="Environment suffix for catalog name"
+    )
+
+    @property
+    def _resolved_catalog(self) -> str:
+        """Return catalog name with environment suffix applied."""
+        if self.env:
+            return f"{self.catalog}_{self.env}"
+        return self.catalog
 
     @property
     def qualified_name(self) -> str:
         """Return the fully-qualified Unity Catalog table path."""
-        return f"{self.catalog}.{self.schema_name}.{self.table}"
+        return f"{self._resolved_catalog}.{self.schema_name}.{self.table}"

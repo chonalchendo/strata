@@ -15,47 +15,27 @@ environments:
       kind: sqlite
       path: .strata/dev/registry.db
     backend:
-      kind: duckdb
-      path: .strata/dev/lakehouse
-      catalog: ecommerce
-      extensions: [parquet, json]
-      format: delta
+      kind: databricks
+      host: ${DATABRICKS_HOST}
+      token: ${DATABRICKS_TOKEN}
+      http_path: ${DATABRICKS_HTTP_PATH}
+      catalog: features_dev
+      schema_name: store
     online_store:
       kind: sqlite
       path: .strata/dev/online.db
 
-  # Team environment (MotherDuck + S3):
-  # team:
-  #   registry:
-  #     kind: sqlite
-  #     path: .strata/team/registry.db
-  #   backend:
-  #     kind: motherduck
-  #     token: ${MOTHERDUCK_TOKEN}
-  #     database: ecommerce
-  #     path: .strata/team/lakehouse
-  #     catalog: ecommerce
-  #     format: delta
-  #   storage:
-  #     kind: s3
-  #     bucket: ${STRATA_S3_BUCKET}
-  #     prefix: ecommerce/team
-  #   online_store:
-  #     kind: sqlite
-  #     path: .strata/team/online.db
-
-  # Production environment (Databricks):
-  # prod:
-  #   registry:
-  #     kind: sqlite
-  #     path: .strata/prod/registry.db
-  #   backend:
-  #     kind: databricks
-  #     host: ${DATABRICKS_HOST}
-  #     token: ${DATABRICKS_TOKEN}
-  #     http_path: ${DATABRICKS_HTTP_PATH}
-  #     catalog: ecommerce
-  #     schema_name: features
-  #   online_store:
-  #     kind: sqlite
-  #     path: .strata/prod/online.db
+  prd:
+    registry:
+      kind: sqlite
+      path: .strata/prd/registry.db
+    backend:
+      kind: databricks
+      host: ${DATABRICKS_HOST}
+      token: ${DATABRICKS_TOKEN}
+      http_path: ${DATABRICKS_HTTP_PATH}
+      catalog: features_prd
+      schema_name: store
+    online_store:
+      kind: sqlite
+      path: .strata/prd/online.db

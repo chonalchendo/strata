@@ -175,6 +175,9 @@ class StrataSettings(Settings):
     def resolve_environment(self, env: str | None = None) -> StrataSettings:
         """Set the active environment, validating it exists.
 
+        Each environment must be explicitly defined in strata.yaml,
+        matching the pattern used by dbt profiles.
+
         Args:
             env: Environment name to activate. If None, uses default_env.
 
@@ -182,7 +185,7 @@ class StrataSettings(Settings):
             Self, for chaining.
 
         Raises:
-            EnvironmentNotFoundError: If env is not defined.
+            EnvironmentNotFoundError: If env is not defined in environments.
         """
         target = env or self.default_env
         if target not in self.environments:
@@ -207,6 +210,28 @@ class StrataSettings(Settings):
                 schedule=schedule,
                 allowed=self.schedules,
             )
+
+
+def _inject_env_suffix(config_dict: dict, env: str | None) -> None:
+    """Inject CLI ``--env`` value into Databricks backend configs.
+
+    The ``env`` field on DatabricksBackend is used to resolve source
+    catalog names at runtime (e.g. source ``catalog="ecommerce"``
+    becomes ``ecommerce_dev`` when ``env="dev"``). Backend catalogs
+    are explicit per environment and not suffixed.
+
+    Only injects when ``env`` is explicitly provided (not None).
+    """
+    if env is None:
+        return
+
+    environments = config_dict.get("environments", {})
+    for env_config in environments.values():
+        if not isinstance(env_config, dict):
+            continue
+        backend = env_config.get("backend")
+        if isinstance(backend, dict) and backend.get("kind") == "databricks":
+            backend["env"] = env
 
 
 def _resolve_config_paths(config_dict: dict, config_dir: Path) -> None:
@@ -252,6 +277,7 @@ def load_strata_settings(
     try:
         config = oc.OmegaConf.load(path)
         config_dict = oc.OmegaConf.to_container(config, resolve=True)
+        _inject_env_suffix(config_dict, env)
         _resolve_config_paths(config_dict, path.parent)
         settings = StrataSettings.model_validate(config_dict)
         object.__setattr__(settings, "_config_path", path)

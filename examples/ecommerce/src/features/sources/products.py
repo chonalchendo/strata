@@ -14,7 +14,11 @@ import strata as st
 products_source = st.BatchSource(
     name="Product catalog",
     description="Product catalog with categories and pricing",
-    config=st.LocalSourceConfig(path="data/products.csv", format="csv"),
+    config=st.DatabricksSourceConfig(
+        catalog="ecommerce",
+        schema_name="gold",
+        table="dim_products",
+    ),
     timestamp_field="created_at",
 )
 

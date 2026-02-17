@@ -29,12 +29,149 @@ def _env_with_pythonpath(project_dir: Path) -> dict[str, str]:
     return env
 
 
+_LOCAL_STRATA_YAML = """\
+name: ecommerce-recommendations
+default_env: dev
+
+schedules:
+  - hourly
+  - daily
+
+paths:
+  include:
+    - src/features/
+
+environments:
+  dev:
+    registry:
+      kind: sqlite
+      path: .strata/dev/registry.db
+    backend:
+      kind: duckdb
+      path: .strata/dev/lakehouse
+      catalog: ecommerce
+      extensions: [parquet, json]
+      format: delta
+    online_store:
+      kind: sqlite
+      path: .strata/dev/online.db
+"""
+
+_LOCAL_SOURCE_TEMPLATE = '''\
+"""Patched source for local DuckDB E2E testing."""
+
+import features.entities as entities
+import strata as st
+
+{name}_source = st.BatchSource(
+    name="{label}",
+    description="{description}",
+    config=st.LocalSourceConfig(path="data/{csv_file}", format="csv"),
+    timestamp_field="{ts_field}",
+)
+
+{schema_code}
+
+{name}_st = st.SourceTable(
+    name="{table_name}",
+    description="{description}",
+    source={name}_source,
+    entity=entities.{entity},
+    timestamp_field="{ts_field}",
+    schema={schema_class},
+)
+'''
+
+
+def _patch_sources_for_local(dest: Path) -> None:
+    """Overwrite source files to use LocalSourceConfig for E2E tests.
+
+    The production example uses DatabricksSourceConfig pointing to Unity
+    Catalog tables. For local testing, we swap in LocalSourceConfig with
+    CSV paths so the DuckDB backend can run without Databricks.
+    """
+    sources_dir = dest / "src" / "features" / "sources"
+
+    # Events
+    (sources_dir / "events.py").write_text(_LOCAL_SOURCE_TEMPLATE.format(
+        name="events",
+        label="Browsing and purchase events",
+        description="User browsing, cart, purchase, and return events",
+        csv_file="events.csv",
+        ts_field="event_ts",
+        table_name="events",
+        entity="session",
+        schema_class="EventsSchema",
+        schema_code=(
+            'class EventsSchema(st.Schema):\n'
+            '    event_id = st.Field(description="Event identifier", dtype="string", not_null=True)\n'
+            '    user_id = st.Field(description="User who triggered the event", dtype="string", not_null=True)\n'
+            '    product_id = st.Field(description="Product involved", dtype="string", not_null=True)\n'
+            '    session_id = st.Field(description="Browsing session", dtype="string", not_null=True)\n'
+            '    event_type = st.Field(description="Type of event", dtype="string", allowed_values=["view", "add_to_cart", "purchase", "return"])\n'
+            '    event_ts = st.Field(description="Event timestamp", dtype="datetime")\n'
+            '    amount = st.Field(description="Transaction amount", dtype="float64", ge=0)\n'
+            '    device = st.Field(description="Device type", dtype="string", allowed_values=["mobile", "desktop", "tablet"])\n'
+            '    page_dwell_seconds = st.Field(description="Time spent on page", dtype="int64", ge=0)\n'
+        ),
+    ))
+
+    # Users
+    (sources_dir / "users.py").write_text(_LOCAL_SOURCE_TEMPLATE.format(
+        name="users",
+        label="User demographics",
+        description="User signup and demographic data",
+        csv_file="users.csv",
+        ts_field="signup_date",
+        table_name="users",
+        entity="user",
+        schema_class="UsersSchema",
+        schema_code=(
+            'class UsersSchema(st.Schema):\n'
+            '    user_id = st.Field(description="User identifier", dtype="string", not_null=True)\n'
+            '    signup_date = st.Field(description="Account creation date", dtype="datetime")\n'
+            '    country = st.Field(description="User country", dtype="string", allowed_values=["US", "UK", "DE", "FR", "JP"])\n'
+            '    age_group = st.Field(description="Age group bucket", dtype="string", allowed_values=["18-24", "25-34", "35-44", "45-54", "55+"])\n'
+            '    account_type = st.Field(description="Account tier", dtype="string", allowed_values=["free", "premium"])\n'
+        ),
+    ))
+
+    # Products
+    (sources_dir / "products.py").write_text(_LOCAL_SOURCE_TEMPLATE.format(
+        name="products",
+        label="Product catalog",
+        description="Product catalog with categories and pricing",
+        csv_file="products.csv",
+        ts_field="created_at",
+        table_name="products",
+        entity="product",
+        schema_class="ProductsSchema",
+        schema_code=(
+            'class ProductsSchema(st.Schema):\n'
+            '    product_id = st.Field(description="Product identifier", dtype="string", not_null=True)\n'
+            '    category = st.Field(description="Product category", dtype="string", allowed_values=["electronics", "clothing", "books", "home", "food"])\n'
+            '    price = st.Field(description="Product price", dtype="float64", ge=0)\n'
+            '    brand = st.Field(description="Product brand", dtype="string")\n'
+            '    created_at = st.Field(description="Product creation date", dtype="datetime")\n'
+        ),
+    ))
+
+
 @pytest.fixture(scope="module")
 def project_dir(tmp_path_factory):
-    """Copy e-commerce example to tmp_path and generate data."""
+    """Copy e-commerce example to tmp_path, patch for local DuckDB, and generate data.
+
+    The production example uses DatabricksSourceConfig and a Databricks backend.
+    For E2E tests we overwrite strata.yaml with local DuckDB config and swap
+    source files to use LocalSourceConfig with CSV paths.
+    """
     tmp = tmp_path_factory.mktemp("ecommerce")
     dest = tmp / "ecommerce"
     shutil.copytree(ECOMMERCE_DIR, dest)
+
+    # Patch config and sources for local testing
+    (dest / "strata.yaml").write_text(_LOCAL_STRATA_YAML)
+    _patch_sources_for_local(dest)
 
     # Generate data
     result = subprocess.run(

@@ -1,0 +1,47 @@
+version: 2
+
+sources:
+  - name: landing
+    description: Raw landing zone tables ingested from upstream systems.
+    database: "{{ env_var('DATABRICKS_CATALOG') }}"
+    schema: landing
+    tables:
+      - name: events_raw
+        description: Raw event stream data (page views, add-to-cart, purchases).
+        columns:
+          - name: event_id
+            description: Unique event identifier.
+          - name: user_id
+            description: User who triggered the event.
+          - name: event_type
+            description: Type of event (page_view, add_to_cart, purchase).
+          - name: event_ts
+            description: Timestamp when the event occurred.
+          - name: product_id
+            description: Product involved in the event (nullable for non-product events).
+          - name: amount
+            description: Transaction amount (nullable, only set for purchases).
+
+      - name: users_raw
+        description: Raw user registration data.
+        columns:
+          - name: user_id
+            description: Unique user identifier.
+          - name: email
+            description: User email address.
+          - name: country
+            description: Two-letter country code.
+          - name: signup_date
+            description: Date the user registered.
+
+      - name: products_raw
+        description: Raw product catalog data.
+        columns:
+          - name: product_id
+            description: Unique product identifier.
+          - name: name
+            description: Product display name.
+          - name: category
+            description: Product category.
+          - name: price
+            description: Product unit price.

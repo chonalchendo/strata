@@ -1,0 +1,56 @@
+name: Data Pipeline
+
+on:
+  schedule:
+    - cron: '0 6 * * *'  # Daily at 6 AM UTC
+  workflow_dispatch:
+    inputs:
+      env:
+        description: 'Target environment'
+        required: true
+        default: 'prd'
+        type: choice
+        options: [dev, prd]
+
+env:
+  DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+  DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+  DATABRICKS_HTTP_PATH: ${{ secrets.DATABRICKS_HTTP_PATH }}
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.env || 'prd' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install dbt-databricks strata[databricks]
+
+      - name: Set environment
+        run: echo "STRATA_ENV=${{ inputs.env || 'prd' }}" >> $GITHUB_ENV
+
+      - name: dbt build
+        working-directory: dbt
+        env:
+          DATABRICKS_CATALOG: ecommerce_${{ env.STRATA_ENV }}
+        run: |
+          dbt deps
+          dbt build --target ${{ env.STRATA_ENV }}
+
+      - name: Strata sync definitions
+        run: strata up --yes --env ${{ env.STRATA_ENV }}
+
+      - name: Strata build features
+        run: strata build --env ${{ env.STRATA_ENV }}
+
+      - name: Strata quality checks
+        run: strata quality --env ${{ env.STRATA_ENV }} || true
+
+      - name: Strata publish to online store
+        run: strata publish --env ${{ env.STRATA_ENV }}

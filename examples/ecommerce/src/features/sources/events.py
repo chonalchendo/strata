@@ -14,7 +14,11 @@ import strata as st
 events_source = st.BatchSource(
     name="Browsing and purchase events",
     description="User browsing, cart, purchase, and return events",
-    config=st.LocalSourceConfig(path="data/events.csv", format="csv"),
+    config=st.DatabricksSourceConfig(
+        catalog="ecommerce",
+        schema_name="gold",
+        table="fct_events",
+    ),
     timestamp_field="event_ts",
 )
 

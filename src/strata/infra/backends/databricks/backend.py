@@ -62,6 +62,10 @@ class DatabricksBackend(base.BaseBackend):
     schema_name: str = pdt.Field(
         default="default", description="Unity Catalog schema name"
     )
+    env: str = pdt.Field(
+        default="",
+        description="Environment suffix for source catalog resolution",
+    )
     format: formats.FormatKind = formats.DeltaFormat()
 
     def _qualified_name(self, table_name: str) -> str:
@@ -114,7 +118,12 @@ class DatabricksBackend(base.BaseBackend):
             config: Source configuration with Unity Catalog coordinates.
         """
         if isinstance(config, databricks_source.DatabricksSourceConfig):
-            qualified = config.qualified_name
+            source_env = config.env or self.env
+            if source_env:
+                catalog = f"{config.catalog}_{source_env}"
+            else:
+                catalog = config.catalog
+            qualified = f"{catalog}.{config.schema_name}.{config.table}"
         else:
             qualified = getattr(config, "qualified_name", None)
             if qualified is None:

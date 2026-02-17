@@ -1,16 +1,20 @@
 """End-to-end pipeline for the e-commerce recommendations example.
 
-Steps:
-    1. Generate synthetic data
+Databricks-oriented pipeline that orchestrates:
+    1. Generate synthetic data (for seeding)
     2. Sync definitions to registry (strata up)
     3. Build feature tables (strata build)
     4. Run quality checks (strata quality)
     5. Publish online features (strata publish)
     6. Read training features via SDK
+
+Usage:
+    python scripts/run_pipeline.py [--env dev]
 """
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import sys
 from pathlib import Path
@@ -28,8 +32,15 @@ def _run(cmd: list[str]) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run e-commerce pipeline")
+    parser.add_argument(
+        "--env", default="dev", help="Target environment (controls catalog suffix)"
+    )
+    args = parser.parse_args()
+    env = args.env
+
     print("=" * 60)
-    print("E-commerce Recommendations Pipeline")
+    print(f"E-commerce Recommendations Pipeline (env={env})")
     print("=" * 60)
 
     # 1. Generate data
@@ -38,25 +49,25 @@ def main() -> None:
 
     # 2. Sync definitions
     print("\n[2/6] Syncing definitions to registry...")
-    _run(["strata", "up", "--yes"])
+    _run(["strata", "up", "--yes", "--env", env])
 
     # 3. Build feature tables
     print("\n[3/6] Building feature tables...")
-    _run(["strata", "build"])
+    _run(["strata", "build", "--env", env])
 
     # 4. Quality checks
     print("\n[4/6] Running quality checks...")
-    _run(["strata", "quality", "user_features"])
+    _run(["strata", "quality", "user_features", "--env", env])
 
     # 5. Publish online features
     print("\n[5/6] Publishing to online store...")
-    _run(["strata", "publish"])
+    _run(["strata", "publish", "--env", env])
 
     # 6. SDK access
     print("\n[6/6] Reading features via SDK...")
     import strata as st
 
-    project = st.connect(config_path=EXAMPLE_DIR / "strata.yaml")
+    project = st.connect(config_path=EXAMPLE_DIR / "strata.yaml", env=env)
     ds = project.get_dataset("recommendations")
     features = ds.read_features(start="2025-01-01", end="2026-12-31")
     print(f"  Training features: {features.num_rows} rows, {features.num_columns} cols")

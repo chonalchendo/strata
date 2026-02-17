@@ -1,0 +1,38 @@
+name: PR Validation
+
+on:
+  pull_request:
+    paths:
+      - 'src/features/**'
+      - 'dbt/**'
+
+env:
+  DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+  DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+  DATABRICKS_HTTP_PATH: ${{ secrets.DATABRICKS_HTTP_PATH }}
+  DATABRICKS_CATALOG: ecommerce_dev
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install dbt-databricks strata[databricks]
+
+      - name: dbt compile
+        working-directory: dbt
+        run: |
+          dbt deps
+          dbt compile
+
+      - name: Strata validate
+        run: strata validate --env dev
+
+      - name: Strata compile
+        run: strata compile --env dev

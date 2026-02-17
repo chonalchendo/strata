@@ -1,165 +1,257 @@
-# E-commerce Recommendations Example
+# E-commerce Recommendations: Production Databricks Example
 
-Multi-entity feature store demonstrating backend portability, complex DAG dependencies, and online serving.
+Production-grade reference architecture showing Strata alongside Terraform, dbt, and CI/CD on Databricks.
 
-## Feature DAG
+## Architecture
 
 ```
-events (source)
-  +-- user_features
-  |     +-- user_product_features (diamond node)
-  +-- product_features
-  +-- session_features
+                    Terraform
+                       |
+                       v
+           +---------------------+
+           | Databricks Workspace|
+           |                     |
+           | ecommerce_{env}     |    features_{env}
+           | (dbt-owned)         |    (Strata-owned)
+           |                     |
+           | landing -> staging  |    store (feature tables)
+           |            -> gold -+--> sources (registered)
+           +---------------------+
+                  |          |
+               dbt build   strata build
+                  |          |
+              CSV/Volumes  Ibis -> SQL -> Delta
 ```
 
-## Quick Start
+**Data flow:**
+
+1. **Terraform** provisions catalogs, schemas, warehouse, and volumes
+2. **Ingestion** loads seed CSVs into `ecommerce_{env}.landing` (via managed volumes or S3)
+3. **dbt** transforms landing -> staging -> gold (medallion architecture)
+4. **Strata** reads gold tables as sources, builds feature tables into `features_{env}.store`
+5. **Strata publish** syncs online features to the online store
+
+**Catalog separation:**
+- `ecommerce_{env}` -- dbt-owned, contains raw/staging/gold data
+- `features_{env}` -- Strata-owned, contains materialized feature tables
+
+The `--env` flag selects which environment profile to use: `--env dev` uses the `dev` environment (`features_dev` catalog), `--env prd` uses `prd` (`features_prd`).
+
+## Prerequisites
+
+- **Databricks account** (Free Edition works for most steps)
+- **Python 3.11+**
+- **Terraform >= 1.5** (for infrastructure provisioning)
+- **dbt-databricks** (`pip install dbt-databricks`)
+
+## Quick Start (Free Edition)
+
+### 1. Create Databricks Account
+
+Sign up at [databricks.com](https://www.databricks.com/) for Free Edition (Community Edition also works for basic exploration).
+
+### 2. Get Connection Details
+
+From your Databricks workspace:
+- **Host**: workspace URL (e.g., `adb-123456789.azuredatabricks.net`)
+- **HTTP Path**: SQL Warehouses -> your warehouse -> Connection Details
+- **Token**: Settings -> User Settings -> Developer -> Access Tokens -> Generate
+
+### 3. Set Environment Variables
 
 ```bash
-# Generate synthetic data
+export DATABRICKS_HOST="adb-123456789.azuredatabricks.net"
+export DATABRICKS_TOKEN="dapi_your_token_here"
+export DATABRICKS_HTTP_PATH="/sql/1.0/warehouses/abc123"
+```
+
+### 4. Provision Infrastructure
+
+```bash
+cd terraform
+terraform init
+terraform apply -var-file=environments/dev.tfvars
+cd ..
+```
+
+This creates:
+- `ecommerce_dev` catalog with `landing`, `staging`, `gold` schemas
+- `features_dev` catalog with `store`, `sources` schemas
+- SQL Warehouse (2X-Small)
+- Managed volume for data ingestion
+
+### 5. Upload Seed Data
+
+```bash
+# Generate synthetic data (if not already present)
 python data/generate_data.py
 
-# Sync definitions, build, publish
-strata up --yes
-strata build
-strata publish
-
-# Run full pipeline
-python scripts/run_pipeline.py
+# Upload to managed volumes
+python ingestion/upload_to_volumes.py --env dev
 ```
 
-## Multi-Environment
+Then load into landing tables (run in Databricks SQL editor or via CLI):
+```bash
+# Or execute the SQL file via Databricks CLI
+databricks sql execute --file ingestion/load_from_volumes.sql
+```
 
-The same feature definitions run on any backend — only `strata.yaml` changes.
+### 6. Run dbt
 
 ```bash
-strata build                 # dev (local DuckDB)
-strata build --env team      # team (MotherDuck + S3)
-strata build --env prod      # prod (Databricks)
+cd dbt
+export DATABRICKS_CATALOG=ecommerce_dev
+dbt deps
+dbt build
+cd ..
 ```
 
-### Dev (Local DuckDB)
+### 7. Run Strata
 
-Works out of the box. No credentials needed.
+```bash
+# Sync definitions to registry
+strata up --yes --env dev
 
-### MotherDuck Setup
+# Build feature tables
+strata build --env dev
 
-1. **Create a token** at [motherduck.com](https://app.motherduck.com) → Settings → Create token (Read/Write).
+# Check quality
+strata quality --env dev
 
-2. **Set environment variables:**
+# Publish to online store
+strata publish --env dev
+```
 
+## Quick Start (Free Trial / Paid)
+
+For users with S3 external location support:
+
+### Additional Setup
+
+1. **Enable S3 landing zone** in Terraform:
    ```bash
-   export MOTHERDUCK_TOKEN="<your_token>"
-   export STRATA_S3_BUCKET="my-team-bucket"  # only if using S3 storage
+   terraform apply -var-file=environments/dev.tfvars \
+     -var="enable_s3_landing=true" \
+     -var="s3_bucket_name=my-landing-bucket"
    ```
 
-3. **Uncomment the `team` environment** in `strata.yaml` (lines 27-45). The key fields:
-
-   ```yaml
-   team:
-     backend:
-       kind: motherduck
-       token: ${MOTHERDUCK_TOKEN}     # resolved from env by OmegaConf
-       database: ecommerce            # MotherDuck database name
-       path: .strata/team/lakehouse
-       catalog: ecommerce
-       format: delta
-     storage:                         # optional — omit for local-only storage
-       kind: s3
-       bucket: ${STRATA_S3_BUCKET}
-       prefix: ecommerce/team
-   ```
-
-4. **Run the pipeline:**
-
+2. **Upload data to S3:**
    ```bash
-   python data/generate_data.py
-   strata --env team up --yes
-   strata --env team build
-   strata --env team publish
+   python ingestion/advanced/upload_to_s3.py --bucket my-landing-bucket --env dev
    ```
 
-   Sources (CSV files) are read locally. MotherDuck provides the compute layer.
-   Feature tables are written to S3 if `storage:` is configured, otherwise to the local `path:`.
+3. **Load via Auto Loader** (for streaming events) or **COPY INTO** (for batch snapshots):
+   - Events: Run `ingestion/advanced/autoloader_events.py` as a Databricks notebook
+   - Users/Products: Run `ingestion/advanced/copy_into_snapshots.sql` in SQL editor
 
-### Databricks Setup
+4. Continue with dbt and Strata steps from the Free Edition guide above.
 
-1. **Prerequisites:**
-   - A Databricks workspace with Unity Catalog enabled
-   - A running SQL Warehouse (create via SQL Warehouses → Create SQL Warehouse)
-   - A catalog and schema for source data (e.g., `ecommerce.raw`)
+## Environment Management
 
-2. **Get connection details** from your workspace:
-   - **Host:** workspace URL (e.g., `adb-123456789.azuredatabricks.net`)
-   - **HTTP Path:** SQL Warehouse → Connection Details (e.g., `/sql/1.0/warehouses/abc123`)
-   - **Token:** Settings → User Settings → Access Tokens → Generate new token
+This example uses **explicit environments** in `strata.yaml`, matching the pattern used by dbt `profiles.yml`. Each environment has its own full configuration:
 
-3. **Set environment variables:**
+```yaml
+# strata.yaml
+environments:
+  dev:
+    backend:
+      kind: databricks
+      catalog: features_dev       # explicit catalog per environment
+      ...
+  prd:
+    backend:
+      kind: databricks
+      catalog: features_prd
+      ...
+```
 
-   ```bash
-   export DATABRICKS_HOST="adb-123456789.azuredatabricks.net"
-   export DATABRICKS_TOKEN="dapi_your_token"
-   export DATABRICKS_HTTP_PATH="/sql/1.0/warehouses/abc123"
-   ```
+| Command | Environment | Catalog |
+|---------|-------------|---------|
+| `strata build --env dev` | dev | `features_dev` |
+| `strata build --env prd` | prd | `features_prd` |
+| `strata build` (no flag) | dev (default) | `features_dev` |
 
-4. **Uncomment the `prod` environment** in `strata.yaml` (lines 47-61). The key fields:
+Source tables reference a base catalog name (e.g. `catalog="ecommerce"`), which is resolved at runtime using the `--env` flag (e.g. `ecommerce` becomes `ecommerce_dev` when `--env dev` is used).
 
-   ```yaml
-   prod:
-     backend:
-       kind: databricks
-       host: ${DATABRICKS_HOST}
-       token: ${DATABRICKS_TOKEN}
-       http_path: ${DATABRICKS_HTTP_PATH}
-       catalog: ecommerce
-       schema_name: features
-   ```
+## Project Structure
 
-5. **Load source data into Unity Catalog.** Databricks reads from catalog tables, not local files.
-   Upload the CSVs to your workspace (or a cloud bucket) and create tables:
+```
+examples/ecommerce/
++-- strata.yaml                    # Strata configuration (Databricks backend)
++-- pyproject.toml                 # Python project metadata
++-- data/
+|   +-- generate_data.py           # Synthetic data generator
+|   +-- *.csv                      # Generated seed data
++-- terraform/
+|   +-- main.tf                    # Provider + module calls
+|   +-- variables.tf               # Input variables
+|   +-- outputs.tf                 # Output values
+|   +-- environments/
+|   |   +-- dev.tfvars             # Dev settings (small warehouse)
+|   |   +-- prd.tfvars             # Production settings
+|   +-- modules/
+|       +-- catalogs/              # Unity Catalog + schemas + grants
+|       +-- warehouse/             # SQL Warehouse
+|       +-- volumes/               # Managed volumes (Free Edition)
+|       +-- storage/               # S3 landing zone (advanced)
++-- dbt/
+|   +-- dbt_project.yml            # dbt project config
+|   +-- profiles.yml               # Connection profile
+|   +-- models/
+|   |   +-- staging/               # Views: type casting, dedup
+|   |   +-- marts/                 # Tables: fct_events, dim_users, dim_products
+|   +-- macros/
+|       +-- generate_schema_name.sql
++-- ingestion/
+|   +-- upload_to_volumes.py       # Upload CSVs to managed volumes
+|   +-- load_from_volumes.sql      # COPY INTO from volumes
+|   +-- advanced/                  # S3 path (paid/trial)
+|       +-- upload_to_s3.py
+|       +-- autoloader_events.py
+|       +-- copy_into_snapshots.sql
++-- src/features/
+|   +-- entities.py                # Entity definitions (user, product, session)
+|   +-- sources/                   # DatabricksSourceConfig pointing to dbt gold tables
+|   +-- tables/                    # Feature table definitions (backend-agnostic)
+|   +-- datasets/                  # Dataset definitions
++-- scripts/
+|   +-- run_pipeline.py            # End-to-end orchestration
+|   +-- run_serving.py             # Online serving demo
++-- .github/workflows/
+    +-- terraform.yml              # Infra: plan on PR, apply on merge
+    +-- data-pipeline.yml          # Daily: dbt + strata build + publish
+    +-- pr-validation.yml          # PR: dbt compile + strata validate
+```
 
-   ```sql
-   CREATE TABLE ecommerce.raw.users AS SELECT * FROM csv.`/path/to/users.csv`;
-   CREATE TABLE ecommerce.raw.products AS SELECT * FROM csv.`/path/to/products.csv`;
-   CREATE TABLE ecommerce.raw.events AS SELECT * FROM csv.`/path/to/events.csv`;
-   ```
+## CI/CD
 
-6. **Update source configs** to use `DatabricksSourceConfig` instead of `LocalSourceConfig`.
-   For example, in `src/features/sources/events.py`:
+Three GitHub Actions workflows automate the pipeline:
 
-   ```python
-   events_source = st.BatchSource(
-       name="Browsing and purchase events",
-       description="User browsing, cart, purchase, and return events",
-       config=st.DatabricksSourceConfig(
-           catalog="ecommerce",
-           schema_name="raw",
-           table="events",
-       ),
-       timestamp_field="event_ts",
-   )
-   ```
+### `terraform.yml`
+- **On PR** (terraform/ changes): runs `terraform plan`
+- **On merge to main**: runs `terraform apply` against production
 
-7. **Run the pipeline:**
+### `data-pipeline.yml`
+- **Scheduled daily** at 6 AM UTC (and manual trigger)
+- Steps: `dbt build` -> `strata up` -> `strata build` -> `strata quality` -> `strata publish`
+- Uses `--env` from workflow inputs
 
-   ```bash
-   strata --env prod up --yes
-   strata --env prod build
-   strata --env prod publish
-   ```
-
-   Feature tables materialize as `ecommerce.features.<table_name>` in Unity Catalog.
+### `pr-validation.yml`
+- **On PR** (features/ or dbt/ changes): runs `dbt compile`, `strata validate`, `strata compile`
+- Catches definition errors before merge
 
 ## Feature Tables
 
-| Table | Entity | Features | Online |
-|-------|--------|----------|--------|
-| user_features | user | purchases_30d, spend_30d, views_7d, avg_dwell_7d | Yes |
-| product_features | product | view_count_7d, purchase_count_30d, unique_buyers_30d, avg_amount_30d | Yes |
-| session_features | session | event_count, dwell_seconds, products_viewed | No |
-| user_product_features | user | purchase_frequency, avg_spend | Yes |
+| Table | Entity | Features | Schedule | Online |
+|-------|--------|----------|----------|--------|
+| user_features | user | purchases_30d, spend_30d, views_7d, avg_dwell_7d | daily | Yes |
+| product_features | product | view_count_7d, purchase_count_30d, unique_buyers_30d, avg_amount_30d | daily | Yes |
+| session_features | session | event_count, dwell_seconds, products_viewed | hourly | No |
+| user_product_features | user | purchase_frequency, avg_spend | daily | Yes |
 
-## Data
+## Seed Data
 
-Generated with `data/generate_data.py` (stdlib only):
-- ~200 users, ~50 products, ~5000 events
-- Realistic session grouping and purchase funnel
+Generated with `data/generate_data.py` (stdlib only, no dependencies):
+- ~200 users with demographics
+- ~50 products with categories and pricing
+- ~5000 events with realistic session grouping and purchase funnel
