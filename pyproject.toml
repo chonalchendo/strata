@@ -27,6 +27,10 @@ duckdb = [
     "duckdb>=1.4.4",
     "ibis-framework[duckdb]>=11.0.0",
 ]
+databricks = [
+    "databricks-sdk>=0.47.0",
+    "ibis-framework[databricks]>=11.0.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.8.8,<0.9.0"]

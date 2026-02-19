@@ -303,10 +303,10 @@ class TestDatabricksWriteModes:
             schema_name="features",
         )
 
-    def test_write_overwrite_uses_create_table(
+    def test_write_overwrite_uses_staging_and_ctas(
         self, mock_ibis: mock.MagicMock
     ) -> None:
-        """Verify write_table with mode='overwrite' calls create_table."""
+        """Verify write_table with mode='overwrite' uses staging + CTAS."""
         backend = self._make_backend()
         data = pa.table({"user_id": [1, 2], "score": [0.5, 0.8]})
         mock_conn = mock.MagicMock()
@@ -314,8 +314,16 @@ class TestDatabricksWriteModes:
 
         backend.write_table("users", data, mode="overwrite")
 
+        # Staging table → CTAS with qualified name → drop staging
         mock_conn.create_table.assert_called_once_with(
-            "prod.features.users", obj=data, overwrite=True
+            "__strata_staging_users", obj=data, overwrite=True
+        )
+        mock_conn.raw_sql.assert_called_once_with(
+            "CREATE OR REPLACE TABLE prod.features.users "
+            "AS SELECT * FROM __strata_staging_users"
+        )
+        mock_conn.drop_table.assert_called_once_with(
+            "__strata_staging_users", force=True
         )
 
     def test_write_append_uses_insert_into(
@@ -329,16 +337,16 @@ class TestDatabricksWriteModes:
 
         backend.write_table("users", data, mode="append")
 
-        # Should create temp table, INSERT INTO, then drop temp
+        # Should create staging table, INSERT INTO, then drop staging
         mock_conn.create_table.assert_called_once_with(
-            "__strata_temp_users", obj=data, temp=True, overwrite=True
+            "__strata_staging_users", obj=data, overwrite=True
         )
         mock_conn.raw_sql.assert_called_once_with(
             "INSERT INTO prod.features.users "
-            "SELECT * FROM __strata_temp_users"
+            "SELECT * FROM __strata_staging_users"
         )
         mock_conn.drop_table.assert_called_once_with(
-            "__strata_temp_users", force=True
+            "__strata_staging_users", force=True
         )
 
     def test_write_merge_constructs_sql(
@@ -354,22 +362,22 @@ class TestDatabricksWriteModes:
             "users", data, mode="merge", merge_keys=["user_id"]
         )
 
-        # Should create temp, MERGE, then drop temp
+        # Should create staging table, MERGE, then drop staging
         mock_conn.create_table.assert_called_once_with(
-            "__strata_temp_users", obj=data, temp=True, overwrite=True
+            "__strata_staging_users", obj=data, overwrite=True
         )
 
         # Find the MERGE call in raw_sql calls
         merge_call = mock_conn.raw_sql.call_args_list[0]
         merge_sql = merge_call[0][0]
         assert "MERGE INTO prod.features.users AS target" in merge_sql
-        assert "USING __strata_temp_users AS source" in merge_sql
+        assert "USING __strata_staging_users AS source" in merge_sql
         assert "ON target.user_id = source.user_id" in merge_sql
         assert "WHEN MATCHED THEN UPDATE SET" in merge_sql
         assert "WHEN NOT MATCHED THEN INSERT" in merge_sql
 
         mock_conn.drop_table.assert_called_once_with(
-            "__strata_temp_users", force=True
+            "__strata_staging_users", force=True
         )
 
     def test_write_merge_requires_keys(

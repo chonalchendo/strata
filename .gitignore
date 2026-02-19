@@ -11,3 +11,11 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Environment files
+.env
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup

@@ -182,22 +182,32 @@ class DatabricksBackend(base.BaseBackend):
         )
         qualified = self._qualified_name(table_name)
 
+        # Ibis Databricks backend: conn.create_table() ignores the
+        # ``database`` param and writes to ``default`` schema.  We use it
+        # only for staging data, then move to the correct location with
+        # qualified SQL (catalog.schema.table).  Temp tables are not
+        # supported, so staging tables are regular tables dropped after use.
+        staging_name = f"__strata_staging_{table_name}"
+
         if mode == "overwrite":
-            conn.create_table(qualified, obj=data, overwrite=True)
-        elif mode == "append":
-            temp_name = f"__strata_temp_{table_name}"
-            conn.create_table(temp_name, obj=data, temp=True, overwrite=True)
+            conn.create_table(staging_name, obj=data, overwrite=True)
             conn.raw_sql(
-                f"INSERT INTO {qualified} SELECT * FROM {temp_name}"
+                f"CREATE OR REPLACE TABLE {qualified} "
+                f"AS SELECT * FROM {staging_name}"
             )
-            conn.drop_table(temp_name, force=True)
+            conn.drop_table(staging_name, force=True)
+        elif mode == "append":
+            conn.create_table(staging_name, obj=data, overwrite=True)
+            conn.raw_sql(
+                f"INSERT INTO {qualified} SELECT * FROM {staging_name}"
+            )
+            conn.drop_table(staging_name, force=True)
         elif mode == "merge":
             if not merge_keys:
                 msg = "merge_keys required for mode='merge'"
                 raise ValueError(msg)
 
-            temp_name = f"__strata_temp_{table_name}"
-            conn.create_table(temp_name, obj=data, temp=True, overwrite=True)
+            conn.create_table(staging_name, obj=data, overwrite=True)
 
             on_clause = " AND ".join(
                 f"target.{k} = source.{k}" for k in merge_keys
@@ -211,14 +221,14 @@ class DatabricksBackend(base.BaseBackend):
 
             merge_sql = (
                 f"MERGE INTO {qualified} AS target "
-                f"USING {temp_name} AS source "
+                f"USING {staging_name} AS source "
                 f"ON {on_clause} "
                 f"WHEN MATCHED THEN UPDATE SET {update_set} "
                 f"WHEN NOT MATCHED THEN INSERT ({insert_cols}) "
                 f"VALUES ({insert_vals})"
             )
             conn.raw_sql(merge_sql)
-            conn.drop_table(temp_name, force=True)
+            conn.drop_table(staging_name, force=True)
         else:
             msg = f"Unsupported write mode: {mode}"
             raise ValueError(msg)
