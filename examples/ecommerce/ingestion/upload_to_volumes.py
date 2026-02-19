@@ -15,6 +15,7 @@ Environment variables:
 """
 
 import argparse
+import io
 import pathlib
 import sys
 
@@ -69,7 +70,7 @@ def main() -> None:
 
         remote_path = f"{volume_root}/{filename}"
         content = local_path.read_bytes()
-        w.files.upload(remote_path, content, overwrite=True)
+        w.files.upload(remote_path, io.BytesIO(content), overwrite=True)
         print(f"  OK    {filename}  -> {remote_path}  ({len(content):,} bytes)")
 
     print()

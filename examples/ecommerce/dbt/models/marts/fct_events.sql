@@ -18,10 +18,13 @@ validated as (
     select
         e.event_id,
         e.user_id,
+        e.product_id,
+        e.session_id,
         e.event_type,
         e.event_ts,
-        e.product_id,
-        e.amount
+        e.amount,
+        e.device,
+        e.page_dwell_seconds
     from events e
     -- Inner join ensures only events with valid users are included
     inner join users u

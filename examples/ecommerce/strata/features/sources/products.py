@@ -12,7 +12,7 @@ import strata as st
 # -- Source --
 
 products_source = st.BatchSource(
-    name="Product catalog",
+    name="dim_products",
     description="Product catalog with categories and pricing",
     config=st.DatabricksSourceConfig(
         catalog="ecommerce",

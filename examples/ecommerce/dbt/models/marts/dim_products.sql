@@ -9,9 +9,10 @@ with products as (
 enriched as (
     select
         product_id,
-        name,
+        brand,
         category,
         price,
+        created_at,
         case
             when price < 20   then 'budget'
             when price <= 100  then 'mid'

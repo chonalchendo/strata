@@ -1,15 +1,12 @@
 # ---------------------------------------------------------------------------
-# IAM Role for Databricks to access the S3 landing bucket
+# IAM Role for Databricks cross-account S3 access
 #
 # The trust policy allows the Databricks control plane to assume this role.
-# The permission policy grants the minimum S3 actions needed for reading
-# and writing landing data.
+# You need your Databricks account ID (found in Account Console → Settings).
 # ---------------------------------------------------------------------------
 
-data "aws_caller_identity" "current" {}
-
-resource "aws_iam_role" "databricks_landing" {
-  name = "strata-ecommerce-databricks-landing-${var.env}"
+resource "aws_iam_role" "databricks" {
+  name = "strata-ecommerce-databricks-${var.env}"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -17,9 +14,6 @@ resource "aws_iam_role" "databricks_landing" {
       {
         Effect = "Allow"
         Principal = {
-          # The Databricks control plane assumes this role.
-          # Replace with your Databricks account ID if using a dedicated
-          # deployment (non-shared control plane).
           AWS = "arn:aws:iam::${var.databricks_account_id}:root"
         }
         Action = "sts:AssumeRole"
@@ -38,9 +32,9 @@ resource "aws_iam_role" "databricks_landing" {
   }
 }
 
-resource "aws_iam_role_policy" "databricks_landing_s3" {
+resource "aws_iam_role_policy" "s3_access" {
   name = "strata-ecommerce-s3-access-${var.env}"
-  role = aws_iam_role.databricks_landing.id
+  role = aws_iam_role.databricks.id
 
   policy = jsonencode({
     Version = "2012-10-17"

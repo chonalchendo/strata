@@ -48,15 +48,15 @@ purchase_count_30d = product_features_ft.aggregate(
     window=timedelta(days=30),
 )
 
-unique_buyers_30d = product_features_ft.aggregate(
-    name="unique_buyers_30d",
+purchase_events_30d = product_features_ft.aggregate(
+    name="purchase_events_30d",
     field=st.Field(
         dtype="int64",
-        description="Number of distinct buyers in last 30 days",
+        description="Number of purchase events in last 30 days",
         ge=0,
     ),
     column="user_id",
-    function="count_distinct",
+    function="count",
     window=timedelta(days=30),
 )
 

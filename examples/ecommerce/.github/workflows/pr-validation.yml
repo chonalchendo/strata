@@ -3,7 +3,7 @@ name: PR Validation
 on:
   pull_request:
     paths:
-      - 'src/features/**'
+      - 'strata/features/**'
       - 'dbt/**'
 
 env:
@@ -32,7 +32,9 @@ jobs:
           dbt compile
 
       - name: Strata validate
+        working-directory: strata
         run: strata validate --env dev
 
       - name: Strata compile
+        working-directory: strata
         run: strata compile --env dev

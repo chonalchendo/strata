@@ -20,10 +20,13 @@ cleaned as (
     select
         cast(event_id as string)       as event_id,
         cast(user_id as string)        as user_id,
+        cast(product_id as string)     as product_id,
+        cast(session_id as string)     as session_id,
         cast(event_type as string)     as event_type,
         cast(event_ts as timestamp)    as event_ts,
-        cast(product_id as string)     as product_id,
-        coalesce(cast(amount as decimal(10,2)), 0) as amount
+        coalesce(cast(amount as decimal(10,2)), 0) as amount,
+        cast(device as string)         as device,
+        cast(page_dwell_seconds as int) as page_dwell_seconds
     from deduplicated
     where row_num = 1
 )

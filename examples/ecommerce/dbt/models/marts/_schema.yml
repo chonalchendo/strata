@@ -70,12 +70,14 @@ models:
         tests:
           - not_null
           - unique
-      - name: email
-        description: User email address.
       - name: country
         description: Two-letter country code (lowercase).
         tests:
           - not_null
+      - name: age_group
+        description: User age group.
+      - name: account_type
+        description: Account type.
       - name: signup_date
         description: Timestamp when the user registered.
         tests:
@@ -93,8 +95,8 @@ models:
         tests:
           - not_null
           - unique
-      - name: name
-        description: Product display name.
+      - name: brand
+        description: Product brand name.
         tests:
           - not_null
       - name: category
@@ -105,6 +107,8 @@ models:
         description: Product unit price.
         tests:
           - not_null
+      - name: created_at
+        description: Timestamp when the product was created.
       - name: price_tier
         description: "Price bucket: budget (<20), mid (20-100), premium (>100)."
         tests:

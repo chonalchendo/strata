@@ -28,7 +28,7 @@ Production-grade reference architecture showing Strata alongside Terraform, dbt,
 1. **Terraform** provisions catalogs, schemas, warehouse, and volumes
 2. **Ingestion** loads seed CSVs into `ecommerce_{env}.landing` (via managed volumes or S3)
 3. **dbt** transforms landing -> staging -> gold (medallion architecture)
-4. **Strata** reads gold tables as sources, builds feature tables into `features_{env}.store`
+4. **Strata** reads gold tables as sources, builds feature tables into `features_{env}.tables`
 5. **Strata publish** syncs online features to the online store
 
 **Catalog separation:**
@@ -76,7 +76,7 @@ cd ..
 
 This creates:
 - `ecommerce_dev` catalog with `landing`, `staging`, `gold` schemas
-- `features_dev` catalog with `store`, `sources` schemas
+- `features_dev` catalog with `tables`, `datasets`, `registry` schemas
 - SQL Warehouse (2X-Small)
 - Managed volume for data ingestion
 
@@ -109,6 +109,8 @@ cd ..
 ### 7. Run Strata
 
 ```bash
+cd strata
+
 # Sync definitions to registry
 strata up --yes --env dev
 
@@ -177,11 +179,17 @@ Source tables reference a base catalog name (e.g. `catalog="ecommerce"`), which 
 
 ```
 examples/ecommerce/
-+-- strata.yaml                    # Strata configuration (Databricks backend)
 +-- pyproject.toml                 # Python project metadata
 +-- data/
 |   +-- generate_data.py           # Synthetic data generator
 |   +-- *.csv                      # Generated seed data
++-- strata/
+|   +-- strata.yaml                # Strata configuration (Databricks backend)
+|   +-- features/
+|       +-- entities.py            # Entity definitions (user, product, session)
+|       +-- sources/               # DatabricksSourceConfig pointing to dbt gold tables
+|       +-- tables/                # Feature table definitions (backend-agnostic)
+|       +-- datasets/              # Dataset definitions
 +-- terraform/
 |   +-- main.tf                    # Provider + module calls
 |   +-- variables.tf               # Input variables
@@ -209,11 +217,6 @@ examples/ecommerce/
 |       +-- upload_to_s3.py
 |       +-- autoloader_events.py
 |       +-- copy_into_snapshots.sql
-+-- src/features/
-|   +-- entities.py                # Entity definitions (user, product, session)
-|   +-- sources/                   # DatabricksSourceConfig pointing to dbt gold tables
-|   +-- tables/                    # Feature table definitions (backend-agnostic)
-|   +-- datasets/                  # Dataset definitions
 +-- scripts/
 |   +-- run_pipeline.py            # End-to-end orchestration
 |   +-- run_serving.py             # Online serving demo
@@ -245,8 +248,8 @@ Three GitHub Actions workflows automate the pipeline:
 | Table | Entity | Features | Schedule | Online |
 |-------|--------|----------|----------|--------|
 | user_features | user | purchases_30d, spend_30d, views_7d, avg_dwell_7d | daily | Yes |
-| product_features | product | view_count_7d, purchase_count_30d, unique_buyers_30d, avg_amount_30d | daily | Yes |
-| session_features | session | event_count, dwell_seconds, products_viewed | hourly | No |
+| product_features | product | view_count_7d, purchase_count_30d, purchase_events_30d, avg_amount_30d | daily | Yes |
+| session_features | session | event_count, dwell_seconds, product_view_count | hourly | No |
 | user_product_features | user | purchase_frequency, avg_spend | daily | Yes |
 
 ## Seed Data

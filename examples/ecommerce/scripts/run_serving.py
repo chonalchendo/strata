@@ -20,7 +20,7 @@ EXAMPLE_DIR = Path(__file__).parent.parent
 def main() -> None:
     parser = argparse.ArgumentParser(description="Online serving demo")
     parser.add_argument(
-        "--env", default="dev", help="Target environment (controls catalog suffix)"
+        "--env", default="dev", help="Target environment profile"
     )
     args = parser.parse_args()
 
@@ -28,7 +28,7 @@ def main() -> None:
     print(f"E-commerce Online Serving Demo (env={args.env})")
     print("=" * 60)
 
-    project = st.connect(config_path=EXAMPLE_DIR / "strata.yaml", env=args.env)
+    project = st.connect(config_path=EXAMPLE_DIR / "strata" / "strata.yaml", env=args.env)
     ds = project.get_dataset("recommendations")
 
     # Look up features for sample users

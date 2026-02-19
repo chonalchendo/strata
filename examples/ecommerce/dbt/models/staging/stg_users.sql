@@ -18,10 +18,11 @@ deduplicated as (
 
 cleaned as (
     select
-        cast(user_id as string)          as user_id,
-        cast(email as string)            as email,
-        lower(trim(cast(country as string))) as country,
-        cast(signup_date as timestamp)   as signup_date
+        cast(user_id as string)                  as user_id,
+        lower(trim(cast(country as string)))     as country,
+        cast(age_group as string)                as age_group,
+        cast(account_type as string)             as account_type,
+        cast(signup_date as timestamp)           as signup_date
     from deduplicated
     where row_num = 1
 )

@@ -1,9 +1,9 @@
 output "ecommerce_catalog" {
   description = "Name of the ecommerce catalog"
-  value       = databricks_catalog.ecommerce.name
+  value       = local.ecommerce_catalog
 }
 
 output "features_catalog" {
   description = "Name of the features catalog"
-  value       = databricks_catalog.features.name
+  value       = local.features_catalog
 }

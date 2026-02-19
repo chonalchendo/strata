@@ -44,13 +44,17 @@ jobs:
           dbt build --target ${{ env.STRATA_ENV }}
 
       - name: Strata sync definitions
+        working-directory: strata
         run: strata up --yes --env ${{ env.STRATA_ENV }}
 
       - name: Strata build features
+        working-directory: strata
         run: strata build --env ${{ env.STRATA_ENV }}
 
       - name: Strata quality checks
+        working-directory: strata
         run: strata quality --env ${{ env.STRATA_ENV }} || true
 
       - name: Strata publish to online store
+        working-directory: strata
         run: strata publish --env ${{ env.STRATA_ENV }}

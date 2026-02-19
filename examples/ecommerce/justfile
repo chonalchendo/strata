@@ -1,0 +1,110 @@
+# E-commerce Recommendations Example
+# Run `just --list` to see available commands.
+
+set dotenv-load := true
+
+env := "dev"
+
+# ---------------------------------------------------------------------------
+# Data
+# ---------------------------------------------------------------------------
+
+# Generate synthetic CSV seed data
+generate-data:
+    python data/generate_data.py
+
+# Upload seed CSVs to Databricks managed volumes
+upload-data:
+    python ingestion/upload_to_volumes.py --env {{ env }}
+
+# Load volumes into landing tables
+load-data:
+    python ingestion/load_from_volumes.py --env {{ env }}
+
+# ---------------------------------------------------------------------------
+# Infrastructure
+# ---------------------------------------------------------------------------
+
+# Create Unity Catalog catalogs and schemas via Databricks SDK
+setup-catalogs:
+    python scripts/setup_catalogs.py --env {{ env }}
+
+# Initialize Terraform providers
+tf-init:
+    cd terraform && terraform init
+
+# Plan infrastructure changes
+tf-plan:
+    cd terraform && terraform plan -var-file=environments/{{ env }}.tfvars
+
+# Apply infrastructure changes
+tf-apply:
+    cd terraform && terraform apply -var-file=environments/{{ env }}.tfvars
+
+# ---------------------------------------------------------------------------
+# dbt (runs via uvx with Python 3.13 — dbt does not yet support 3.14)
+# ---------------------------------------------------------------------------
+
+dbt_cmd := "uvx --python 3.13 --with dbt-databricks --from dbt-core dbt"
+
+# Install dbt dependencies
+dbt-deps:
+    cd dbt && {{ dbt_cmd }} deps
+
+# Run dbt models (staging + marts)
+dbt-build:
+    cd dbt && DATABRICKS_CATALOG=ecommerce_{{ env }} {{ dbt_cmd }} build --target {{ env }}
+
+# Compile dbt models without running
+dbt-compile:
+    cd dbt && DATABRICKS_CATALOG=ecommerce_{{ env }} {{ dbt_cmd }} compile --target {{ env }}
+
+# ---------------------------------------------------------------------------
+# Strata
+# ---------------------------------------------------------------------------
+
+# Validate feature definitions
+validate:
+    cd strata && PYTHONPATH=. strata validate --env {{ env }}
+
+# Compile features to SQL (dry run)
+compile:
+    cd strata && PYTHONPATH=. strata compile --env {{ env }}
+
+# Sync definitions to registry
+up:
+    cd strata && PYTHONPATH=. strata up --yes --env {{ env }}
+
+# Build (materialize) feature tables
+build:
+    cd strata && PYTHONPATH=. strata build --env {{ env }}
+
+# Run data quality checks
+quality table="":
+    cd strata && PYTHONPATH=. strata quality {{ table }} --env {{ env }}
+
+# Publish features to online store
+publish:
+    cd strata && PYTHONPATH=. strata publish --env {{ env }}
+
+# Check data freshness against SLAs
+freshness:
+    cd strata && PYTHONPATH=. strata freshness --env {{ env }}
+
+# List registered objects
+ls kind="":
+    cd strata && PYTHONPATH=. strata ls {{ kind }} --env {{ env }}
+
+# ---------------------------------------------------------------------------
+# Pipeline
+# ---------------------------------------------------------------------------
+
+# Run full pipeline: generate data → up → build → quality → publish
+pipeline: generate-data up build quality publish
+
+# Run serving demo (lookup features for sample users)
+serve:
+    python scripts/run_serving.py --env {{ env }}
+
+# Full setup: catalogs → terraform → data → dbt → strata pipeline
+setup: setup-catalogs tf-init tf-apply generate-data upload-data dbt-deps dbt-build pipeline

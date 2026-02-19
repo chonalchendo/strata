@@ -12,7 +12,7 @@ import strata as st
 # -- Source --
 
 users_source = st.BatchSource(
-    name="User demographics",
+    name="dim_users",
     description="User signup and demographic data",
     config=st.DatabricksSourceConfig(
         catalog="ecommerce",

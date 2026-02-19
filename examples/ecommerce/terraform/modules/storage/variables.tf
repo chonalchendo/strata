@@ -4,7 +4,7 @@ variable "env" {
 }
 
 variable "s3_bucket_name" {
-  description = "S3 bucket name for the landing zone"
+  description = "S3 bucket name"
   type        = string
 }
 
@@ -15,7 +15,6 @@ variable "aws_region" {
 }
 
 variable "databricks_account_id" {
-  description = "Databricks account ID (for IAM trust policy)"
+  description = "Databricks account ID (Account Console → Settings). Used for IAM trust policy."
   type        = string
-  default     = ""
 }

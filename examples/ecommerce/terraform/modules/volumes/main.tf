@@ -1,3 +1,11 @@
+terraform {
+  required_providers {
+    databricks = {
+      source = "databricks/databricks"
+    }
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Managed Volume for seed data ingestion
 #

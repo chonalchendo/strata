@@ -45,12 +45,12 @@ total_dwell_seconds = session_features_ft.aggregate(
     window=timedelta(days=365),
 )
 
-unique_products_viewed = session_features_ft.aggregate(
-    name="unique_products_viewed",
+product_view_count = session_features_ft.aggregate(
+    name="product_view_count",
     field=st.Field(
-        dtype="int64", description="Distinct products viewed in session", ge=0
+        dtype="int64", description="Number of product views in session", ge=0
     ),
     column="product_id",
-    function="count_distinct",
+    function="count",
     window=timedelta(days=365),
 )

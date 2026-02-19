@@ -20,12 +20,13 @@ import sys
 from pathlib import Path
 
 EXAMPLE_DIR = Path(__file__).parent.parent
+STRATA_DIR = EXAMPLE_DIR / "strata"
 
 
-def _run(cmd: list[str]) -> None:
+def _run(cmd: list[str], cwd: Path = EXAMPLE_DIR) -> None:
     """Run a subprocess command, printing output and failing on error."""
     print(f"\n>>> {' '.join(cmd)}")
-    result = subprocess.run(cmd, cwd=EXAMPLE_DIR, capture_output=False)
+    result = subprocess.run(cmd, cwd=cwd, capture_output=False)
     if result.returncode != 0:
         print(f"Command failed with exit code {result.returncode}")
         sys.exit(1)
@@ -34,7 +35,7 @@ def _run(cmd: list[str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run e-commerce pipeline")
     parser.add_argument(
-        "--env", default="dev", help="Target environment (controls catalog suffix)"
+        "--env", default="dev", help="Target environment profile"
     )
     args = parser.parse_args()
     env = args.env
@@ -49,25 +50,25 @@ def main() -> None:
 
     # 2. Sync definitions
     print("\n[2/6] Syncing definitions to registry...")
-    _run(["strata", "up", "--yes", "--env", env])
+    _run(["strata", "up", "--yes", "--env", env], cwd=STRATA_DIR)
 
     # 3. Build feature tables
     print("\n[3/6] Building feature tables...")
-    _run(["strata", "build", "--env", env])
+    _run(["strata", "build", "--env", env], cwd=STRATA_DIR)
 
     # 4. Quality checks
     print("\n[4/6] Running quality checks...")
-    _run(["strata", "quality", "user_features", "--env", env])
+    _run(["strata", "quality", "user_features", "--env", env], cwd=STRATA_DIR)
 
     # 5. Publish online features
     print("\n[5/6] Publishing to online store...")
-    _run(["strata", "publish", "--env", env])
+    _run(["strata", "publish", "--env", env], cwd=STRATA_DIR)
 
     # 6. SDK access
     print("\n[6/6] Reading features via SDK...")
     import strata as st
 
-    project = st.connect(config_path=EXAMPLE_DIR / "strata.yaml", env=env)
+    project = st.connect(config_path=STRATA_DIR / "strata.yaml", env=env)
     ds = project.get_dataset("recommendations")
     features = ds.read_features(start="2025-01-01", end="2026-12-31")
     print(f"  Training features: {features.num_rows} rows, {features.num_columns} cols")

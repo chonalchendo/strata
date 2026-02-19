@@ -18,10 +18,11 @@ deduplicated as (
 
 cleaned as (
     select
-        cast(product_id as string)       as product_id,
-        cast(name as string)             as name,
-        lower(trim(cast(category as string))) as category,
-        cast(price as decimal(10,2))     as price
+        cast(product_id as string)               as product_id,
+        cast(brand as string)                    as brand,
+        lower(trim(cast(category as string)))    as category,
+        cast(price as decimal(10,2))             as price,
+        cast(created_at as timestamp)            as created_at
     from deduplicated
     where row_num = 1
 )

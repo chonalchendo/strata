@@ -12,7 +12,7 @@ import strata as st
 # -- Source --
 
 events_source = st.BatchSource(
-    name="Browsing and purchase events",
+    name="fct_events",
     description="User browsing, cart, purchase, and return events",
     config=st.DatabricksSourceConfig(
         catalog="ecommerce",

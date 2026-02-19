@@ -17,15 +17,15 @@ import pytest
 ECOMMERCE_DIR = Path(__file__).parent.parent / "examples" / "ecommerce"
 
 
-def _env_with_pythonpath(project_dir: Path) -> dict[str, str]:
-    """Build env dict with PYTHONPATH set to the project's src/ directory.
+def _env_with_pythonpath(strata_dir: Path) -> dict[str, str]:
+    """Build env dict with PYTHONPATH set to the strata/ directory.
 
     This ensures the correct 'features' package is found even when multiple
     workspace members install conflicting packages with the same name.
     """
     env = os.environ.copy()
-    src_path = str(project_dir / "src")
-    env["PYTHONPATH"] = f"{src_path}{os.pathsep}{env.get('PYTHONPATH', '')}"
+    strata_path = str(strata_dir)
+    env["PYTHONPATH"] = f"{strata_path}{os.pathsep}{env.get('PYTHONPATH', '')}"
     return env
 
 
@@ -39,7 +39,7 @@ schedules:
 
 paths:
   include:
-    - src/features/
+    - features/
 
 environments:
   dev:
@@ -66,7 +66,7 @@ import strata as st
 {name}_source = st.BatchSource(
     name="{label}",
     description="{description}",
-    config=st.LocalSourceConfig(path="data/{csv_file}", format="csv"),
+    config=st.LocalSourceConfig(path="../data/{csv_file}", format="csv"),
     timestamp_field="{ts_field}",
 )
 
@@ -90,7 +90,7 @@ def _patch_sources_for_local(dest: Path) -> None:
     Catalog tables. For local testing, we swap in LocalSourceConfig with
     CSV paths so the DuckDB backend can run without Databricks.
     """
-    sources_dir = dest / "src" / "features" / "sources"
+    sources_dir = dest / "strata" / "features" / "sources"
 
     # Events
     (sources_dir / "events.py").write_text(_LOCAL_SOURCE_TEMPLATE.format(
@@ -170,7 +170,7 @@ def project_dir(tmp_path_factory):
     shutil.copytree(ECOMMERCE_DIR, dest)
 
     # Patch config and sources for local testing
-    (dest / "strata.yaml").write_text(_LOCAL_STRATA_YAML)
+    (dest / "strata" / "strata.yaml").write_text(_LOCAL_STRATA_YAML)
     _patch_sources_for_local(dest)
 
     # Generate data
@@ -185,14 +185,15 @@ def project_dir(tmp_path_factory):
 
 
 def _strata(project_dir: Path, *args: str) -> subprocess.CompletedProcess:
-    """Run a strata CLI command against the project."""
+    """Run a strata CLI command against the project's strata/ directory."""
+    strata_dir = project_dir / "strata"
     return subprocess.run(
         [sys.executable, "-m", "strata", *args],
-        cwd=project_dir,
+        cwd=strata_dir,
         capture_output=True,
         text=True,
         timeout=120,
-        env=_env_with_pythonpath(project_dir),
+        env=_env_with_pythonpath(strata_dir),
     )
 
 
@@ -252,16 +253,18 @@ class TestEcommerceSDK:
         """read_features returns training data with expected columns."""
         import strata as st
 
-        # Ensure this project's src/ is first on sys.path for 'features' resolution
-        src_path = str(project_dir / "src")
-        if src_path not in sys.path:
-            sys.path.insert(0, src_path)
+        # Ensure this project's strata/ is first on sys.path for 'features' resolution
+        strata_path = str(project_dir / "strata")
+        if strata_path not in sys.path:
+            sys.path.insert(0, strata_path)
         try:
-            project = st.connect(config_path=project_dir / "strata.yaml")
+            project = st.connect(
+                config_path=project_dir / "strata" / "strata.yaml"
+            )
             ds = project.get_dataset("recommendations")
             features = ds.read_features(start="2020-01-01", end="2030-12-31")
             assert features.num_rows > 0
             assert features.num_columns > 0
         finally:
-            if src_path in sys.path:
-                sys.path.remove(src_path)
+            if strata_path in sys.path:
+                sys.path.remove(strata_path)
