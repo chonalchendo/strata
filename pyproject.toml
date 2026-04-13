@@ -47,7 +47,7 @@ check = [
     "pip-audit>=2.7.0",
 ]
 commit = [
-    "commitizen>=4.13.0",
+    "commitizen>=4.13.10",
     "prek>=0.3.1",
 ]
 dev = [
